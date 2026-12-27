@@ -132,14 +132,24 @@ jobs:
           fi
           git status --short
 
+      # Third-party sources come from many servers, and Codeberg is sometimes down.
+      - name: Restore submodules
+        uses: actions/cache@v5
+        with:
+          path: .git/modules
+          key: trip-cost-submodules-${{ inputs.comaps_version || 'f426279de252e18c201656dc13a6532f7104c6d1' }}
+
       - name: Checkout submodules
         shell: bash
         run: |
           # GitHub mirror of freetype: the original server (gitlab.freedesktop.org) is often slow or closed to robots.
           # A URL that is already in .git/config wins over .gitmodules, so the sources stay unmodified.
           git config submodule.3party/freetype/freetype.url https://github.com/freetype/freetype.git
-          for attempt in 1 2 3 4; do
-            if git submodule update --init --recursive --depth 1 --jobs 16; then
+          for attempt in 1 2 3 4 5 6; do
+            # --force: when one download fails, git stops the others, and it doesn't see later that their files are missing.
+            if git submodule update --init --recursive --force --depth 1 --jobs 16 \
+              && git submodule foreach --quiet --recursive 'git diff --quiet HEAD -- || git checkout --quiet --force HEAD -- .' \
+              && [ -s 3party/protobuf/protobuf/src/google/protobuf/arena.cc ]; then
               exit 0
             fi
             echo "Attempt $attempt failed, retrying"

@@ -35,7 +35,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.renderer || 'opengl' }}-${{ inputs.apk || 'trip-cost' }}
+  group: ${{ github.workflow }}-${{ inputs.renderer || 'opengl' }}-${{ inputs.apk || 'trip-cost' }}-${{ github.event.workflow_run.conclusion == 'failure' && github.run_id || 'last' }}
   cancel-in-progress: true
 
 jobs:
