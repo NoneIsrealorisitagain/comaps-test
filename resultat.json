@@ -1,0 +1,44 @@
+[
+ {
+  "step": "premier_demarrage",
+  "notes": [
+   "download screen: Télécharger",
+   "OK: the map is displayed",
+   "renderer: vulkan"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "carte_de_la_region",
+  "notes": [
+   "dialog closed with \"Fermer\"",
+   "OK: the map follows the finger after the download (100% of its points have changed)"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "navigation_seule",
+  "notes": [
+   "dialog closed with \"OK\"",
+   "dialog closed with \"OK\"",
+   "dialog closed with \"OK\"",
+   "started: False",
+   "PROBLEM: the map follows the finger after navigation 1 (0% of its points have changed)",
+   "dialog closed with \"OK\"",
+   "dialog closed with \"Accepter\"",
+   "started: True",
+   "OK: the map follows the finger after navigation 2 (100% of its points have changed)",
+   "dialog closed with \"OK\"",
+   "started: True",
+   "OK: the map follows the finger after navigation 3 (75% of its points have changed)",
+   "OK: the map follows the finger after two rotations (79% of its points have changed)"
+  ],
+  "problems": 1,
+  "crashes": [],
+  "errors": []
+ }
+]
