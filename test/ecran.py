@@ -477,12 +477,18 @@ def wait_markers(without, seconds=90):
     return None
 
 
-def compass(on):
+def screen_size(small):
     """
-    The map handles one message per image when its images are slow. Without a graphics card there are about 7 per second,
-    and the compass sends more messages: marks and rotations would be displayed later and later.
+    The map handles one message per image when its images are slow. Without a graphics card there are about 7 images per
+    second: marks and rotations are displayed later and later. A screen with 4 times fewer pixels is much faster.
     """
-    log('   compass: ' + sh('dumpsys sensorservice ' + ('enable' if on else 'restrict nobody')).strip()[:200])
+    global SIZE
+    if small:
+        sh('wm size 540x1200; wm density 210')
+    else:
+        sh('wm size reset; wm density reset')
+    time.sleep(8)
+    SIZE = tuple(map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]))
 
 
 def black():
@@ -507,7 +513,9 @@ def rotation_seule():
     link('geo:43.6045,1.4440?z=16')
     to_map()
     sh('settings put system accelerometer_rotation 0')
-    for i in range(3):
+    for i in range(4):
+        if i == 2:
+            screen_size(True)
         for name, rotation in (('paysage', 1), ('portrait', 0)):
             sh(f'settings put system user_rotation {rotation}')
             shares = []
@@ -515,15 +523,16 @@ def rotation_seule():
                 time.sleep(seconds)
                 shares.append(f'{black():.0%}')
             shot(f'rotation-{name}-{i + 1}')
-            note(f'{name} {i + 1}: black part of the screen after 6, 16 and 30 s: ' + ', '.join(shares))
+            note(f'{SIZE[0]}x{SIZE[1]} {name} {i + 1}: black part of the screen after 6, 16 and 30 s: ' + ', '.join(shares))
     check_map('after the rotations')
+    screen_size(False)
 
 
 @step
-def retard_de_la_boussole():
+def retard_de_l_affichage():
     """Works with the original CoMaps too: how long do results stay on the map after the end of the search?"""
-    for on in (True, False):
-        compass(on)
+    for small in (False, True):
+        screen_size(small)
         to_map()
         locate(*HOME)
         link('geo:43.6045,1.4440?z=16')
@@ -545,7 +554,8 @@ def retard_de_la_boussole():
         start = time.time()
         while markers() > without + .0005 and time.time() - start < 90:
             time.sleep(1)
-        note(f'compass {"on" if on else "off"}: results displayed after {shown} s, erased after {time.time() - start:.0f} s')
+        note(f'screen {SIZE[0]}x{SIZE[1]}: results displayed after {shown} s, erased after {time.time() - start:.0f} s')
+    screen_size(False)
 
 
 @step
@@ -693,6 +703,14 @@ def derniers_lieux():
 
 @step
 def categorie_epinglee():
+    screen_size(True)
+    try:
+        pinned_category()
+    finally:
+        screen_size(False)
+
+
+def pinned_category():
     to_map()
     link('geo:43.6045,1.4440?z=16')
     to_map()
@@ -1009,7 +1027,6 @@ def main():
     global SIZE
     speak_french()
     log(adb('install', '-r', '-g', APK, timeout=600))
-    compass(False)
     for command in ('settings put global window_animation_scale 0', 'settings put global transition_animation_scale 0',
                     'settings put global animator_duration_scale 0', 'svc wifi enable',
                     'settings put secure location_mode 3', 'cmd location set-location-enabled true',
