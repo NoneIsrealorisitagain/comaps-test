@@ -443,7 +443,8 @@ def mes_trajets():
     tap(id='quick_trips_row_home')
     shot('definir-maison')
     tap(text='Ma position actuelle')
-    time.sleep(3)
+    shot('position-demandee')
+    fix(*HOME, times=4)  # The app refuses an old position.
     dialogs()
     my_trips()
     shot('mes-trajets-avec-maison')

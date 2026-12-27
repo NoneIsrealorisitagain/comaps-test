@@ -35,7 +35,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.renderer || 'opengl' }}-${{ inputs.apk || 'trip-cost' }}-${{ github.event.workflow_run.conclusion == 'failure' && github.run_id || 'last' }}
+  # Two different tests don't stop each other.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && 'last' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
