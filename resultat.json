@@ -1,0 +1,35 @@
+[
+ {
+  "step": "premier_demarrage",
+  "notes": [
+   "download screen: Télécharger",
+   "OK: the map is displayed"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "carte_de_la_region",
+  "notes": [
+   "dialog closed with \"Fermer\""
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "navigation",
+  "notes": [
+   "after Start: La navigation est disponible uniquement à partir de votre emplacement actuel | Souhaitez-vous planifier un itinéraire à partir de votre emplacement actuel ? | Annuler | OK",
+   "dialog closed with \"OK\"",
+   "after Start: Lorsque vous suivez l’itinéraire, gardez à l’esprit les points suivants : | — Les conditions de circulation, le code de la route et les panneaux de signalisation ont la priorité sur les conseils de navigation ;\n\n— La carte peut être erronée et l’itinéraire proposé n’est pas forcément optimal pour ar",
+   "dialog closed with \"Accepter\"",
+   "navigation: ",
+   "dialog closed with \"Fermer\""
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ }
+]

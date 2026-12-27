@@ -1,0 +1,7 @@
+Button#btn_advanced "Serveur de cartes personnalisées" (934, 149, 1059, 275)
+TextView#head_message "Télécharger la carte générale du monde" (42, 1033, 1038, 1104)
+TextView#download_message "Avant de commencer, permettez-nous de télécharger la carte générale du monde dans votre appareil. 
+59 Mo d’espace de stockage sont nécessaires." (42, 1146, 1038, 1301)
+CheckBox#chb_download_country "Télécharger Haute-Garonne ? (97 Mo)" (42, 1927, 825, 2053)
+ProgressBar#progressbar "" (63, 2095, 1017, 2106)
+Button#btn_download_resources "Télécharger" (63, 2148, 1017, 2274)
