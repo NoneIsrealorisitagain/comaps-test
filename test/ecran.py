@@ -487,6 +487,38 @@ def categorie_epinglee():
     shot('epingle-apres-une-recherche')
 
 
+def add_contact():
+    base = 'content://com.android.contacts/'
+    sh(f'content insert --uri {base}raw_contacts --bind account_type:n: --bind account_name:n:')
+    ids = re.findall(r'_id=(\d+)', sh(f'content query --uri {base}raw_contacts --projection _id'))
+    if not ids:
+        raise Failed('the contact was not created')
+    data = f"content insert --uri {base}data --bind raw_contact_id:i:{ids[-1]} --bind mimetype:s:vnd.android.cursor.item/"
+    sh(data + "name --bind data1:s:'Camille Essai'")
+    sh(data + "postal-address_v2 --bind data2:i:1 --bind data1:s:'1 Place du Capitole, 31000 Toulouse, France' "
+       "--bind data4:s:'1 Place du Capitole' --bind data7:s:'Toulouse' --bind data9:s:'31000' --bind data10:s:'France'")
+
+
+@step
+def adresse_d_un_contact():
+    add_contact()
+    my_trips()
+    scroll_to(id='quick_trips_row_contact')
+    tap(id='quick_trips_row_contact')
+    time.sleep(4)
+    shot('contacts')
+    tap(part='Camille Essai', seconds=20)
+    time.sleep(6)
+    shot('adresse-du-contact')
+    field = next((n for n in screen() if n.cls in ('EditText', 'AutoCompleteTextView')), None)
+    note('search: ' + (field.text if field else 'no field'))
+    expect(field is not None and '1 Place du Capitole, 31000 Toulouse' in field.text, 'the address is searched')
+    results = [n.text for n in screen() if n.id == 'title']
+    note('results: ' + ' | '.join(results[:6]))
+    expect(bool(results), 'there is a result')
+    to_map()
+
+
 @step
 def sauvegarde():
     to_map()
@@ -566,6 +598,8 @@ def own_errors(text):
 
 def main():
     global SIZE
+    adb('root')  # To create a contact
+    adb('wait-for-device')
     log(adb('install', '-r', '-g', APK, timeout=600))
     for command in ('settings put global window_animation_scale 0', 'settings put global transition_animation_scale 0',
                     'settings put global animator_duration_scale 0', 'svc wifi enable',
