@@ -325,7 +325,7 @@ def cout_du_trajet():
         sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * 10))
         write('3.00')
         shot('saisie-du-prix')
-        tap_if(text='Enregistrer') or tap_if(text='OK') or tap_if(text='Valider')
+        tap(id='button1')
     after = wait(id='trip_cost_total').text
     note(f'total: {before} -> {after} with 3 €/L')
     expect(before != after, 'the total follows the price')
@@ -353,7 +353,7 @@ def outils_d_itineraire():
     if save:
         tap(save)
         shot('enregistrer-le-trajet')
-        tap_if(text='Enregistrer')
+        tap(id='button1')
         note('saved: ' + str(find(id='route_tools_save')))
     tap(id='route_tools_reverse')
     time.sleep(12)
@@ -367,8 +367,14 @@ def navigation():
     link(ROUTE)
     dialogs()
     wait(120, id='trip_cost_line')
-    tap(id='start')
-    dialogs()
+    for _ in range(3):  # The first time, the app offers to start from my position and calculates the route again.
+        start = find(id='start')
+        if not start:
+            break
+        tap(start)
+        note('after Start: ' + ' | '.join(n.label() for n in screen() if n.label())[:300])
+        dialogs()
+        time.sleep(8)
     for i in range(12):
         fix(HOME[0] - i * 0.0004, HOME[1] + i * 0.0004, times=1)
     dialogs()
@@ -565,14 +571,19 @@ def sauvegarde():
 def paysage_nuit_et_retour():
     to_map()
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
-    time.sleep(4)
+    time.sleep(15)
     shot('paysage')
-    sh('settings put system user_rotation 0; cmd uimode night yes')
-    time.sleep(4)
-    shot('nuit')
     my_trips()
-    shot('mes-trajets-nuit')
-    sh('cmd uimode night no')
+    shot('mes-trajets-paysage')
+    back()
+    link(ROUTE)
+    wait(120, id='trip_cost_line')
+    time.sleep(5)
+    shot('itineraire-paysage')
+    sh('settings put system user_rotation 0')
+    time.sleep(5)
+    shot('itineraire-apres-rotation')
+    to_map()
     sh('am force-stop ' + PACKAGE)
     sh('am start -n ' + SPLASH)
     time.sleep(10)
@@ -596,14 +607,25 @@ def own_errors(text):
     return [l for l in text.splitlines() if re.search(r' [EWF] (?:\w*)(?:' + tags + r')\w*\s*:', l)][:60]
 
 
+def speak_french():
+    adb('root')  # Also to create a contact
+    adb('wait-for-device')
+    sh('setprop persist.sys.locale fr-FR; setprop sys.boot_completed 0; stop; sleep 2; start')
+    end = time.time() + 240
+    while time.time() < end and sh('getprop sys.boot_completed').strip() != '1':
+        time.sleep(3)
+    time.sleep(15)
+    sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
+    log('language: ' + sh('getprop persist.sys.locale').strip() + ', ' + sh("dumpsys activity | grep -m1 -oE 'mGlobalConfig.{0,120}'").strip())
+
+
 def main():
     global SIZE
-    adb('root')  # To create a contact
-    adb('wait-for-device')
+    speak_french()
     log(adb('install', '-r', '-g', APK, timeout=600))
     for command in ('settings put global window_animation_scale 0', 'settings put global transition_animation_scale 0',
                     'settings put global animator_duration_scale 0', 'svc wifi enable',
-                    f'cmd locale set-app-locales {PACKAGE} --locales fr-FR', 'settings put secure location_mode 3',
+                    'settings put secure location_mode 3',
                     'settings put secure show_ime_with_hard_keyboard 0'):
         sh(command)
     SIZE = tuple(map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]))
