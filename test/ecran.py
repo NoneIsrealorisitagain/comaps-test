@@ -447,20 +447,58 @@ def navigation_seule():
     check_map('after two rotations')
 
 
+def pixels(is_wanted):
+    """Share of the pixels of the screen, without its borders."""
+    raw = adb('exec-out', 'screencap', binary=True)
+    if len(raw) < 16:
+        return 0
+    width, height = int.from_bytes(raw[0:4], 'little'), int.from_bytes(raw[4:8], 'little')
+    count = total = 0
+    for y in range(int(height * .06), int(height * .85), 2):
+        row = raw[16 + y * width * 4:16 + (y + 1) * width * 4]
+        for x in range(0, width * 4, 8):
+            total += 1
+            count += is_wanted(row[x], row[x + 1], row[x + 2])
+    return count / max(1, total)
+
+
+def markers():
+    """The blue of the results of a search. The position is of another blue."""
+    return pixels(lambda r, g, b: 20 <= r <= 45 and 138 <= g <= 162 and 228 <= b <= 250)
+
+
+def black():
+    return pixels(lambda r, g, b: r == g == b == 0)
+
+
+def drag(dy):
+    """Without speed at the end, else the map goes on far away."""
+    x, y = SIZE[0] // 2, SIZE[1] // 2
+    sh(f'input motionevent DOWN {x} {y}')
+    for i in range(1, 9):
+        sh(f'input motionevent MOVE {x} {y + dy * i // 8}')
+    time.sleep(1)
+    sh(f'input motionevent UP {x} {y + dy}')
+
+
 @step
 def rotation_seule():
     """Works with the original CoMaps too: is the whole screen drawn after a rotation?"""
     to_map()
+    locate(*HOME)
     link('geo:43.6045,1.4440?z=16')
     to_map()
     sh('settings put system accelerometer_rotation 0')
-    for name, rotation in (('paysage', 1), ('portrait', 0)):
-        sh(f'settings put system user_rotation {rotation}')
-        time.sleep(8)
-        shot(f'rotation-{name}-8s')
-        time.sleep(25)
-        shot(f'rotation-{name}-33s')
-    check_map('after two rotations')
+    for i in range(3):
+        for name, rotation in (('paysage', 1), ('portrait', 0)):
+            sh(f'settings put system user_rotation {rotation}')
+            shares = []
+            for seconds in (6, 10, 14):
+                time.sleep(seconds)
+                shares.append(f'{black():.0%}')
+            shot(f'rotation-{name}-{i + 1}')
+            note(f'{name} {i + 1}: black part of the screen after 6, 16 and 30 s: ' + ', '.join(shares))
+    check_map('after the rotations')
 
 
 @step
@@ -470,6 +508,7 @@ def recherche_sur_la_carte():
         to_map()
         link('geo:43.6045,1.4440?z=16')
         to_map()
+        without = markers()
         tap(id='btn_search')
         time.sleep(1)
         field = next((n for n in screen() if n.cls in ('EditText', 'AutoCompleteTextView')), None)
@@ -483,8 +522,13 @@ def recherche_sur_la_carte():
             shot('recherche-sans-bouton')
             raise Failed('no button to display the results on the map')
         tap(button)
-        time.sleep(20)
+        time.sleep(15)
         shot('sur-la-carte-' + query)
+        first = markers()
+        drag(SIZE[1] // 5)
+        time.sleep(12)
+        shot('sur-la-carte-plus-loin-' + query)
+        note(f'markers: before {without:.3%}, results {first:.3%}, after a move {markers():.3%}')
         # The results are erased.
         tap_if(id='clear') or back()
         to_map()
@@ -606,6 +650,7 @@ def categorie_epinglee():
     link('geo:43.6045,1.4440?z=16')
     to_map()
     shot('avant-l-epingle')
+    without = markers()
     my_trips()
     scroll_to(id='quick_trips_row_pinned')
     tap(id='quick_trips_row_pinned')
@@ -613,11 +658,21 @@ def categorie_epinglee():
     tap(text='Toilettes')
     time.sleep(1)
     to_map()
-    time.sleep(20)
+    time.sleep(15)
     shot('toilettes-epinglees')
-    sh(f'input swipe {SIZE[0] // 2} {SIZE[1] // 3} {SIZE[0] // 2} {SIZE[1] // 2} 400')
-    time.sleep(20)
+    shares = [markers()]
+    drag(SIZE[1] // 5)
+    time.sleep(12)
     shot('toilettes-epinglees-plus-loin')
+    shares.append(markers())
+    sh('input keyevent KEYCODE_HOME')
+    time.sleep(4)
+    sh('am start -n ' + SPLASH)
+    time.sleep(15)
+    shot('toilettes-epinglees-au-retour')
+    shares.append(markers())
+    expect(min(shares) > max(.0002, without * 1.5), f'the pinned places are marked on the map (before {without:.3%}, then, '
+           'after a move and after a while in the background: ' + ', '.join(f'{share:.3%}' for share in shares) + ')')
     expect(find(id='quick_trips_chip_pinned') is not None, 'the pinned category has its button on the map')
     try:
         open_place('Pharmacie ')
