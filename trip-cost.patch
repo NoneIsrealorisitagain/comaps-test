@@ -4236,10 +4236,10 @@ index 0000000000000000000000000000000000000000..6b686d6defefec04ed9e0ade4aba03ab
 +}
 diff --git a/android/app/src/main/java/app/organicmaps/quicktrips/QuickTripStarter.java b/android/app/src/main/java/app/organicmaps/quicktrips/QuickTripStarter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c01157eec3c6a83bce1cad0a82db93cac32be114
+index 0000000000000000000000000000000000000000..0f65b63b2f8913ba61a29f5f74534977e3c3f929
 --- /dev/null
 +++ b/android/app/src/main/java/app/organicmaps/quicktrips/QuickTripStarter.java
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,318 @@
 +package app.organicmaps.quicktrips;
 +
 +import android.content.Context;
@@ -4520,7 +4520,28 @@ index 0000000000000000000000000000000000000000..c01157eec3c6a83bce1cad0a82db93ca
 +    addPoint(map, trip.points.get(0), RouteMarkType.Start, 0, myPosition);
 +    for (int i = 1; i < last; ++i)
 +      addPoint(map, trip.points.get(i), RouteMarkType.Intermediate, i - 1, myPosition);
++    showPoints(trip, myPosition);
 +    controller.checkAndBuildRoute();
++  }
++
++  /** The core displays the whole route only if it has no stops: else they are supposed to be chosen on the map. */
++  private static void showPoints(@NonNull SavedTrip trip, @Nullable MapObject myPosition)
++  {
++    double minLat = Double.POSITIVE_INFINITY;
++    double minLon = Double.POSITIVE_INFINITY;
++    double maxLat = Double.NEGATIVE_INFINITY;
++    double maxLon = Double.NEGATIVE_INFINITY;
++    for (TripPoint point : trip.points)
++    {
++      final boolean isMyPosition = point.isMyPosition && myPosition != null;
++      final double lat = isMyPosition ? myPosition.getLat() : point.lat;
++      final double lon = isMyPosition ? myPosition.getLon() : point.lon;
++      minLat = Math.min(minLat, lat);
++      minLon = Math.min(minLon, lon);
++      maxLat = Math.max(maxLat, lat);
++      maxLon = Math.max(maxLon, lon);
++    }
++    Framework.nativeShowArea(minLat, minLon, maxLat, maxLon);
 +  }
 +
 +  private static void addPoint(@NonNull Context context, @NonNull TripPoint point, @NonNull RouteMarkType type,
@@ -24691,7 +24712,7 @@ index 63bd3ee20cc3dee354db38edb866814679ad14c3..aa0b488f18986955418386b7c647bc9e
    app/organicmaps/sdk/routing/RouteStepInfo.hpp
    app/organicmaps/sdk/routing/RoutingInfo.hpp
 diff --git a/android/sdk/src/main/cpp/app/organicmaps/sdk/Framework.cpp b/android/sdk/src/main/cpp/app/organicmaps/sdk/Framework.cpp
-index 12b08d0081c7c1990dcabce0e450e8f9b4f7326e..1ce3503b35da78950e0adcf7e081c50b80400a50 100644
+index 12b08d0081c7c1990dcabce0e450e8f9b4f7326e..0350c7579ccda965878feb9cf540607b861a2ef4 100644
 --- a/android/sdk/src/main/cpp/app/organicmaps/sdk/Framework.cpp
 +++ b/android/sdk/src/main/cpp/app/organicmaps/sdk/Framework.cpp
 @@ -8,6 +8,7 @@
@@ -24737,7 +24758,7 @@ index 12b08d0081c7c1990dcabce0e450e8f9b4f7326e..1ce3503b35da78950e0adcf7e081c50b
  JNIEXPORT jintArray JNICALL Java_app_organicmaps_sdk_Framework_nativeGenerateRouteAltitudeChartBits(
      JNIEnv * env, jclass, jint width, jint height, jobject routeAltitudeLimits)
  {
-@@ -1932,6 +1961,12 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeShowFeature(JNIE
+@@ -1932,6 +1961,18 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeShowFeature(JNIE
      frm()->ShowFeature(f);
  }
  
@@ -24745,6 +24766,12 @@ index 12b08d0081c7c1990dcabce0e450e8f9b4f7326e..1ce3503b35da78950e0adcf7e081c50b
 +                                                                          jdouble lon, jstring name, jstring type)
 +{
 +  frm()->ShowPlace(mercator::FromLatLon(lat, lon), jni::ToNativeString(env, name), jni::ToNativeString(env, type));
++}
++
++JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeShowArea(JNIEnv *, jclass, jdouble minLat,
++                                                                         jdouble minLon, jdouble maxLat, jdouble maxLon)
++{
++  frm()->ShowArea(m2::RectD(mercator::FromLatLon(minLat, minLon), mercator::FromLatLon(maxLat, maxLon)));
 +}
 +
  JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeMakeCrash(JNIEnv * env, jclass type)
@@ -24795,7 +24822,7 @@ index 0000000000000000000000000000000000000000..38d869a4bd8ee4d01317e7408ffeccc6
 +                        static_cast<jdouble>(stats.m_totalS));
 +}
 diff --git a/android/sdk/src/main/java/app/organicmaps/sdk/Framework.java b/android/sdk/src/main/java/app/organicmaps/sdk/Framework.java
-index 821f660c76d5ece2cc105ce9dcf9cbb81f490a66..f71dffa75c5c373afc7048e52b8cf97219223729 100644
+index 821f660c76d5ece2cc105ce9dcf9cbb81f490a66..dd6a7ccf6e1191d9f99e3151ebc833804725e7b7 100644
 --- a/android/sdk/src/main/java/app/organicmaps/sdk/Framework.java
 +++ b/android/sdk/src/main/java/app/organicmaps/sdk/Framework.java
 @@ -17,6 +17,7 @@ import app.organicmaps.sdk.routing.JunctionInfo;
@@ -24840,7 +24867,7 @@ index 821f660c76d5ece2cc105ce9dcf9cbb81f490a66..f71dffa75c5c373afc7048e52b8cf972
    @Nullable
    public static native final int[] nativeGenerateRouteAltitudeChartBits(int width, int height,
                                                                          RouteAltitudeLimits routeAltitudeLimits);
-@@ -359,6 +387,11 @@ public class Framework
+@@ -359,6 +387,14 @@ public class Framework
    public static native void nativeDeleteSavedRoutePoints();
  
    public static native void nativeShowFeature(@NonNull FeatureId featureId);
@@ -24849,6 +24876,9 @@ index 821f660c76d5ece2cc105ce9dcf9cbb81f490a66..f71dffa75c5c373afc7048e52b8cf972
 +   * @param type see {@link MapObject#getMainRawType()}, may be empty.
 +   */
 +  public static native void nativeShowPlace(double lat, double lon, @NonNull String name, @NonNull String type);
++
++  /** Fits the map to the area, with some space around. */
++  public static native void nativeShowArea(double minLat, double minLon, double maxLat, double maxLon);
  
    public static native void nativeMakeCrash();
  
@@ -25224,7 +25254,7 @@ index 3d08b29a3e7dcf37d82ac202ff1eeea376177339..80eb857ad6481a56a1ce4cf4c541b13d
 +                         std::string const & type);
 +}  // namespace indexer
 diff --git a/libs/map/framework.cpp b/libs/map/framework.cpp
-index e770c42096aee363f955377a81e951d3416d3aa1..4116f959593c5b7cbb96e64f393f37f5111165bc 100644
+index e770c42096aee363f955377a81e951d3416d3aa1..2e8117be430fc6196d32c143a3868feb733b7119 100644
 --- a/libs/map/framework.cpp
 +++ b/libs/map/framework.cpp
 @@ -524,6 +524,8 @@ void Framework::OnCountryFileDownloaded(storage::CountryId const &, storage::Loc
@@ -25236,7 +25266,7 @@ index e770c42096aee363f955377a81e951d3416d3aa1..4116f959593c5b7cbb96e64f393f37f5
  }
  
  bool Framework::OnCountryFileDelete(storage::CountryId const & countryId, storage::LocalFilePtr const localFile)
-@@ -1049,6 +1051,61 @@ void Framework::ShowFeature(FeatureID const & featureId)
+@@ -1049,6 +1051,71 @@ void Framework::ShowFeature(FeatureID const & featureId)
    ActivateMapSelection();
  }
  
@@ -25295,20 +25325,32 @@ index e770c42096aee363f955377a81e951d3416d3aa1..4116f959593c5b7cbb96e64f393f37f5
 +  ActivateMapSelection();
 +}
 +
++void Framework::ShowArea(m2::RectD const & mercator)
++{
++  // The same as for a route without stops, see RoutingManager::OnBuildRouteReady().
++  double constexpr kScaleMultiplier = 1.5;
++  auto rect = mercator;
++  rect.Scale(kScaleMultiplier);
++  StopLocationFollow();
++  ShowRect(rect, -1 /* maxScale */, true /* animation */, true /* useVisibleViewport */);
++}
++
  void Framework::AddBookmarksFile(string const & filePath, bool isTemporaryFile)
  {
    GetBookmarkManager().LoadBookmark(filePath, isTemporaryFile);
 diff --git a/libs/map/framework.hpp b/libs/map/framework.hpp
-index d18dc363422ae2294f105286e3865301a950bd59..dc099289e01451f78ed227e563f7d06e55fd516e 100644
+index d18dc363422ae2294f105286e3865301a950bd59..2552f89fe7a79fe758cd3d18b55e004c3bf836d1 100644
 --- a/libs/map/framework.hpp
 +++ b/libs/map/framework.hpp
-@@ -413,6 +413,9 @@ public:
+@@ -413,6 +413,11 @@ public:
    void ShowBookmark(Bookmark const * bookmark);
    void ShowTrack(kml::TrackId trackId);
    void ShowFeature(FeatureID const & featureId);
 +  /// Opens again the page of a place which was displayed before, maybe with an older map or when the map was there.
 +  /// @param name, type see indexer::FindPlaceAgain.
 +  void ShowPlace(m2::PointD const & mercator, std::string const & name, std::string const & type);
++  /// Fits the map to the area, with some space around. A route with stops is not displayed as a whole when it is built.
++  void ShowArea(m2::RectD const & mercator);
    void ShowBookmarkCategory(kml::MarkGroupId categoryId, bool animation = true);
  
    void AddBookmarksFile(std::string const & filePath, bool isTemporaryFile);
