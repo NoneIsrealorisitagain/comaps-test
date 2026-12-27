@@ -296,6 +296,13 @@ def place_title():
     return node.text if node else None
 
 
+def on_demand(function):
+    """To compare a defect with the original CoMaps: not needed for each new APK."""
+    if function.__name__ in ONLY:
+        STEPS.append(function)
+    return function
+
+
 def step(function):
     STEPS.append(function)
     return function
@@ -439,10 +446,13 @@ def navigation_seule():
         check_map(f'after navigation {i + 1}')
         shot(f'apres-navigation-seule-{i + 1}')
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
-    time.sleep(8)
+    time.sleep(3)
+    landscape = wait_drawn()
     shot('rotation-seule')
     sh('settings put system user_rotation 0')
-    time.sleep(5)
+    time.sleep(3)
+    portrait = wait_drawn()
+    note(f'the whole screen is drawn {landscape} s after the first rotation and {portrait} s after the second one')
     to_map()
     check_map('after two rotations')
 
@@ -491,6 +501,16 @@ def screen_size(small):
     SIZE = tuple(map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]))
 
 
+def wait_drawn(seconds=120):
+    """After a rotation a part of the screen stays black until the map is drawn with its new size."""
+    start = time.time()
+    while black() > .01:
+        if time.time() - start > seconds:
+            return None
+        time.sleep(2)
+    return round(time.time() - start)
+
+
 def black():
     return pixels(lambda r, g, b: r == g == b == 0)
 
@@ -505,7 +525,7 @@ def drag(dy):
     sh(f'input motionevent UP {x} {y + dy}')
 
 
-@step
+@on_demand
 def rotation_seule():
     """Works with the original CoMaps too: is the whole screen drawn after a rotation?"""
     to_map()
@@ -528,7 +548,7 @@ def rotation_seule():
     screen_size(False)
 
 
-@step
+@on_demand
 def retard_de_l_affichage():
     """Works with the original CoMaps too: how long do results stay on the map after the end of the search?"""
     for small in (False, True):
@@ -558,7 +578,7 @@ def retard_de_l_affichage():
     screen_size(False)
 
 
-@step
+@on_demand
 def recherche_sur_la_carte():
     """Works with the original CoMaps too: are the results of a search marked on the map?"""
     for query in ('Pharmacie', 'Toilettes'):
@@ -732,10 +752,11 @@ def pinned_category():
     sh('input keyevent KEYCODE_HOME')
     time.sleep(4)
     sh('am start -n ' + SPLASH)
+    time.sleep(10)  # Android first displays an old picture of the app.
     seconds.append(wait_markers(without))
     shot('toilettes-epinglees-au-retour')
     expect(None not in seconds and moved > without + .0005, f'the pinned places are marked on the map after {seconds[0]} s,'
-           f' after a move and {seconds[1]} s after a while in the background')
+           f' after a move and {seconds[1]} s (+10) after a while in the background')
     my_trips()
     scroll_to(id='quick_trips_row_pinned')
     tap(id='quick_trips_row_pinned')
@@ -971,7 +992,8 @@ def voiture_garee():
 def paysage_nuit_et_retour():
     to_map()
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
-    time.sleep(8)
+    time.sleep(3)
+    wait_drawn()
     shot('paysage')
     my_trips()
     shot('mes-trajets-paysage')
@@ -981,7 +1003,8 @@ def paysage_nuit_et_retour():
     time.sleep(5)
     shot('itineraire-paysage')
     sh('settings put system user_rotation 0')
-    time.sleep(5)
+    time.sleep(3)
+    wait_drawn()
     shot('itineraire-apres-rotation')
     to_map()
     check_map('after two rotations')
@@ -1005,7 +1028,9 @@ def crashes(text):
 def own_errors(text):
     """Errors which the added code has caught: the user sees nothing, but something doesn't work."""
     tags = 'QuickTrip|TripCost|Route[TA]|RouteTools|RecentPlace|Pinned|Fuel|TripsBackup|TripInfo|VoiceMute|Parking|Contact'
-    return [l for l in text.splitlines() if re.search(r' [EWF] (?:\w*)(?:' + tags + r')\w*\s*:', l)][:60]
+    # The test itself gives a file which is not a backup.
+    return [l for l in text.splitlines()
+            if re.search(r' [EWF] (?:\w*)(?:' + tags + r')\w*\s*:', l) and 'NOT_A_BACKUP' not in l][:60]
 
 
 def speak_french():
