@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""Uses the app on an Android emulator like a person would, takes screenshots and writes what happened.
+
+python3 test/ecran.py <apk> <output directory> [only these steps...]
+
+Each step is independent as far as possible: a failure is written down and the next step starts from the map again.
+Only invented data is used: a virtual phone in the center of Toulouse.
+"""
+import json, os, re, subprocess, sys, time, traceback
+import xml.etree.ElementTree as ET
+
+PACKAGE = 'app.comaps.fdroid.test'
+SPLASH = PACKAGE + '/app.organicmaps.SplashActivity'
+HOME = (43.6045, 1.4440)  # Place du Capitole
+ROUTE = ('comaps://route?sll=43.6045,1.4440&saddr=Toulouse&dll=43.3990,1.7190'
+         '&daddr=Villefranche-de-Lauragais&type=vehicle')  # 35 km with a motorway toll, in one map only
+
+APK, OUT, ONLY = sys.argv[1], sys.argv[2], sys.argv[3:]
+os.makedirs(OUT, exist_ok=True)
+STEPS, REPORT = [], []
+counter = 0
+
+
+class Failed(Exception):
+    pass
+
+
+def adb(*args, timeout=60, binary=False):
+    try:
+        run = subprocess.run(['adb', *args], capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return b'' if binary else ''
+    return run.stdout if binary else run.stdout.decode('utf-8', 'replace')
+
+
+def sh(command, timeout=60):
+    return adb('shell', command, timeout=timeout)
+
+
+def log(text):
+    print(text, flush=True)
+
+
+class Node:
+    def __init__(self, element):
+        get = element.get
+        self.id = (get('resource-id') or '').split('/')[-1]
+        self.text = (get('text') or '').replace('\u00a0', ' ').replace('\u202f', ' ')
+        self.desc = (get('content-desc') or '').replace('\u00a0', ' ').replace('\u202f', ' ')
+        self.cls = (get('class') or '').split('.')[-1]
+        self.checked = get('checked') == 'true'
+        self.enabled = get('enabled') == 'true'
+        self.box = tuple(map(int, re.findall(r'-?\d+', get('bounds') or '[0,0][0,0]')))
+
+    @property
+    def center(self):
+        return (self.box[0] + self.box[2]) // 2, (self.box[1] + self.box[3]) // 2
+
+    def label(self):
+        return self.text or self.desc
+
+    def __repr__(self):
+        return f'{self.cls}#{self.id} "{self.label()}" {self.box}'
+
+
+def parse(xml):
+    start = xml.find('<?xml')
+    end = xml.rfind('</hierarchy>')
+    if start < 0 or end < 0:
+        return []
+    root = ET.fromstring(xml[start:end + len('</hierarchy>')])
+    return [Node(e) for e in root.iter('node')]
+
+
+def screen():
+    """What is on the screen. The dump sometimes fails while something moves."""
+    for _ in range(4):
+        out = sh('uiautomator dump --compressed /sdcard/ui.xml > /dev/null 2>&1; cat /sdcard/ui.xml; rm -f /sdcard/ui.xml')
+        nodes = parse(out)
+        if nodes:
+            return nodes
+        time.sleep(1)
+    return []
+
+
+def matches(node, id=None, text=None, part=None):
+    if id is not None and node.id != id:
+        return False
+    if text is not None and node.text != text and node.desc != text:
+        return False
+    if part is not None and part.lower() not in node.text.lower() and part.lower() not in node.desc.lower():
+        return False
+    return node.box[2] > node.box[0] and node.box[3] > node.box[1]
+
+
+def find(nodes=None, **how):
+    for node in screen() if nodes is None else nodes:
+        if matches(node, **how):
+            return node
+    return None
+
+
+def wait(seconds=20, **how):
+    end = time.time() + seconds
+    while True:
+        node = find(**how)
+        if node:
+            return node
+        if time.time() > end:
+            raise Failed(f'not on the screen after {seconds} s: {how}; there is: '
+                         + ' | '.join(n.label() for n in screen() if n.label())[:700])
+        time.sleep(1)
+
+
+def wait_gone(seconds, **how):
+    end = time.time() + seconds
+    while find(**how):
+        if time.time() > end:
+            raise Failed(f'still on the screen after {seconds} s: {how}')
+        time.sleep(2)
+
+
+def tap(node_or_none=None, seconds=20, **how):
+    node = node_or_none or wait(seconds, **how)
+    sh('input tap %d %d' % node.center)
+    time.sleep(1.2)
+    return node
+
+
+def tap_if(**how):
+    node = find(**how)
+    if node:
+        tap(node)
+    return node
+
+
+def scroll(down=True):
+    width, height = SIZE
+    a, b = int(height * 0.75), int(height * 0.4)
+    sh('input swipe %d %d %d %d 400' % (width // 2, a if down else b, width // 2, b if down else a))
+    time.sleep(1)
+
+
+def scroll_to(tries=6, **how):
+    for _ in range(tries):
+        node = find(**how)
+        if node and node.box[1] < SIZE[1] * 0.93:
+            return node
+        scroll()
+    raise Failed(f'not found while scrolling: {how}')
+
+
+def back(times=1):
+    for _ in range(times):
+        sh('input keyevent KEYCODE_BACK')
+        time.sleep(1)
+
+
+def shot(name):
+    global counter
+    counter += 1
+    file = f'{counter:02d}-{name}.png'
+    data = adb('exec-out', 'screencap', '-p', binary=True)
+    if data:
+        with open(os.path.join(OUT, file), 'wb') as f:
+            f.write(data)
+    labels = [repr(n) for n in screen() if n.label() or n.id]
+    with open(os.path.join(OUT, f'{counter:02d}-{name}.txt'), 'w') as f:
+        f.write('\n'.join(labels))
+    return file
+
+
+def write(text):
+    sh("input text '%s'" % text.replace(' ', '%s'))
+    time.sleep(1)
+
+
+def link(uri):
+    sh(f"am start -a android.intent.action.VIEW -d '{uri}' {PACKAGE}")
+    time.sleep(3)
+
+
+def fix(lat, lon, times=2):
+    for _ in range(times):
+        adb('emu', 'geo', 'fix', f'{lon:.6f}', f'{lat:.6f}', '150', '8')
+        time.sleep(1)
+
+
+def is_alive():
+    return bool(sh('pidof ' + PACKAGE).strip())
+
+
+def note(text):
+    REPORT[-1]['notes'].append(text)
+    log('   ' + text)
+
+
+def expect(condition, text):
+    note(('OK: ' if condition else 'PROBLEM: ') + text)
+    if not condition:
+        REPORT[-1]['problems'] += 1
+
+
+def dialogs():
+    """Questions which are not the subject of the test."""
+    for _ in range(6):
+        nodes = screen()
+        for text in ('Accepter', 'Lors de l’utilisation de l’application', "Lorsque vous utilisez l'appli", 'Autoriser', 'Plus tard',
+                     'Ne pas optimiser', 'Fermer', 'OK', "J'ai compris"):
+            node = find(nodes, text=text)
+            if node and node.cls in ('Button', 'TextView', 'AppCompatButton'):
+                note(f'dialog closed with "{text}"')
+                tap(node)
+                break
+        else:
+            return
+
+
+def to_map():
+    """The map without any panel."""
+    for _ in range(8):
+        nodes = screen()
+        if find(nodes, id='menu_button') and not find(nodes, id='design_bottom_sheet'):
+            return
+        back()
+        top = sh('dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity"')
+        if PACKAGE not in top:
+            sh('am start -n ' + SPLASH)
+            time.sleep(4)
+    dialogs()
+
+
+def my_trips():
+    to_map()
+    tap(id='menu_button')
+    tap(text='Mes trajets')
+    return wait(id='quick_trips_row_home')
+
+
+def row(id):
+    """Title and subtitle of a row of a panel."""
+    nodes = screen()
+    outer = find(nodes, id=id)
+    if not outer:
+        raise Failed('no row ' + id)
+    return [n.text for n in nodes if n.text and n.box[1] >= outer.box[1] and n.box[3] <= outer.box[3]]
+
+
+def place_title():
+    nodes = screen()
+    node = find(nodes, id='tv__title')
+    return node.text if node else None
+
+
+def step(function):
+    STEPS.append(function)
+    return function
+
+
+@step
+def premier_demarrage():
+    adb('logcat', '-c')
+    fix(*HOME)
+    sh('am start -n ' + SPLASH)
+    time.sleep(8)
+    shot('demarrage')
+    end = time.time() + 600
+    while time.time() < end:
+        nodes = screen()
+        if find(nodes, id='btn_search') or find(nodes, id='menu_button'):
+            break
+        button = find(nodes, id='btn_download_resources')
+        if button and button.text not in ('Pause',):
+            note('download screen: ' + button.text)
+            tap(button)
+        else:
+            tap_if(text='Lors de l’utilisation de l’application')
+        fix(*HOME, times=1)
+        time.sleep(4)
+    dialogs()
+    shot('carte')
+    expect(find(id='btn_search') is not None, 'the map is displayed')
+
+
+@step
+def carte_de_la_region():
+    to_map()
+    fix(*HOME)
+    link('geo:43.6045,1.4440?z=15')
+    dialogs()
+    button = find(id='downloader_button')
+    if button:
+        note('map to download: ' + ' '.join(n.text for n in screen() if n.id in ('downloader_title', 'downloader_size')))
+        tap(button)
+        dialogs()
+        wait_gone(600, id='downloader_button')
+    time.sleep(5)
+    shot('toulouse')
+
+
+@step
+def cout_du_trajet():
+    to_map()
+    fix(*HOME)
+    link(ROUTE)
+    dialogs()
+    line = wait(120, id='trip_cost_line')
+    dialogs()
+    shot('itineraire')
+    note('cost line: ' + line.label())
+    expect('€' in line.label(), 'the cost is in euros')
+    expect('Péage' in line.label() or 'péage' in line.label(), 'the toll is mentioned')
+    tap(id='trip_cost_line')
+    wait(id='trip_cost_total')
+    shot('detail-du-cout')
+    nodes = screen()
+    note('panel: ' + ' | '.join(n.text for n in nodes if n.text))
+    before = find(nodes, id='trip_cost_total').text
+    tap(id='trip_cost_row_fuel')
+    field = next((n for n in screen() if n.cls == 'EditText'), None)
+    expect(field is not None, 'the price can be typed')
+    if field:
+        tap(field)
+        sh('input keyevent KEYCODE_MOVE_END')
+        sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * 10))
+        write('3.00')
+        shot('saisie-du-prix')
+        tap_if(text='Enregistrer') or tap_if(text='OK') or tap_if(text='Valider')
+    after = wait(id='trip_cost_total').text
+    note(f'total: {before} -> {after} with 3 €/L')
+    expect(before != after, 'the total follows the price')
+    scroll()
+    shot('detail-du-cout-bas')
+
+
+@step
+def outils_d_itineraire():
+    back()
+    if not find(id='route_tools_routes'):
+        to_map()
+        link(ROUTE)
+        wait(120, id='trip_cost_line')
+    shot('outils')
+    tap(id='route_tools_routes')
+    time.sleep(25)
+    shot('choix-de-l-itineraire')
+    note('variants: ' + ' | '.join(n.text for n in screen() if n.text))
+    back()
+    tap(id='route_tools_arrive')
+    shot('arriver-a')
+    back()
+    save = find(id='route_tools_save')
+    if save:
+        tap(save)
+        shot('enregistrer-le-trajet')
+        tap_if(text='Enregistrer')
+        note('saved: ' + str(find(id='route_tools_save')))
+    tap(id='route_tools_reverse')
+    time.sleep(12)
+    shot('trajet-inverse')
+
+
+@step
+def navigation():
+    to_map()
+    fix(*HOME)
+    link(ROUTE)
+    dialogs()
+    wait(120, id='trip_cost_line')
+    tap(id='start')
+    dialogs()
+    for i in range(12):
+        fix(HOME[0] - i * 0.0004, HOME[1] + i * 0.0004, times=1)
+    dialogs()
+    shot('navigation')
+    note('navigation: ' + ' | '.join(n.label() for n in screen() if n.label()))
+    frame = find(id='nav_bottom_frame')
+    if frame:
+        x, y = frame.center
+        sh(f'input swipe {x} {frame.box[1] + 20} {x} {max(100, frame.box[1] - 700)} 300')
+        time.sleep(2)
+        shot('navigation-panneau')
+        note('panel: ' + ' | '.join(n.label() for n in screen() if n.label()))
+    tap_if(id='stop')
+    time.sleep(2)
+    dialogs()
+    shot('apres-la-navigation')
+    to_map()
+
+
+@step
+def mes_trajets():
+    my_trips()
+    shot('mes-trajets')
+    tap(id='quick_trips_row_home')
+    shot('definir-maison')
+    tap(text='Ma position actuelle')
+    time.sleep(3)
+    dialogs()
+    my_trips()
+    shot('mes-trajets-avec-maison')
+    note('Home: ' + ' / '.join(row('quick_trips_row_home')))
+    expect('Appuyez pour définir' not in ' '.join(row('quick_trips_row_home')), 'Home is defined')
+    note('panel: ' + ' | '.join(n.text for n in screen() if n.text))
+
+
+def open_place(query):
+    """Searches a place and opens the first result."""
+    to_map()
+    tap(id='btn_search')
+    time.sleep(1)
+    field = next((n for n in screen() if n.cls in ('EditText', 'AutoCompleteTextView')), None)
+    if field:
+        tap(field)
+    write(query)
+    time.sleep(5)
+    sh('input keyevent KEYCODE_ESCAPE')
+    results = [n for n in screen() if n.id == 'title']
+    if not results:
+        shot('recherche-' + re.sub(r'\W+', '-', query))
+        raise Failed('no result for ' + query)
+    tap(results[0])
+    time.sleep(3)
+    title = place_title()
+    note(f'"{query}" -> page "{title}"')
+    return title
+
+
+@step
+def derniers_lieux():
+    titles = []
+    for query in ('Pharmacie', 'Restaurant', 'Parking', 'Toilettes'):
+        try:
+            titles.append(open_place(query + ' '))
+        except Failed as e:
+            note('PROBLEM: ' + str(e)[:300])
+    shot('fiche')
+    back()
+    my_trips()
+    note('row: ' + ' / '.join(row('quick_trips_row_recent')))
+    tap(id='quick_trips_row_recent')
+    wait(id='recent_places_list')
+    shot('derniers-lieux')
+    names = [n.text for n in screen() if n.id == 'quick_trips_row_title']
+    note('list: ' + ' | '.join(names))
+    expect(names[:len(titles)] == list(reversed(titles)), 'the last opened places are first')
+    for i in range(min(len(names), len(titles))):
+        if i > 0:
+            my_trips()
+            tap(id='quick_trips_row_recent')
+        rows = [n for n in screen() if n.id == 'quick_trips_row_title']
+        wanted = names[i] if i == 0 else next((r.text for r in rows if r.text == names[i]), None)
+        if wanted is None:
+            expect(False, f'"{names[i]}" is not in the list anymore')
+            continue
+        tap(next(r for r in rows if r.text == wanted))
+        time.sleep(4)
+        expect(place_title() == wanted, f'"{wanted}" opens the page "{place_title()}"')
+        if i == 0:
+            shot('fiche-rouverte')
+        back()
+
+
+@step
+def categorie_epinglee():
+    to_map()
+    link('geo:43.6045,1.4440?z=16')
+    to_map()
+    shot('avant-l-epingle')
+    my_trips()
+    scroll_to(id='quick_trips_row_pinned')
+    tap(id='quick_trips_row_pinned')
+    shot('choix-de-la-categorie')
+    tap(text='Toilettes')
+    time.sleep(1)
+    to_map()
+    time.sleep(4)
+    shot('toilettes-epinglees')
+    expect(find(id='quick_trips_chip_pinned') is not None, 'the pinned category has its button on the map')
+    try:
+        open_place('Pharmacie ')
+        back(2)
+    except Failed as e:
+        note('PROBLEM: ' + str(e)[:300])
+    to_map()
+    time.sleep(4)
+    shot('epingle-apres-une-recherche')
+
+
+@step
+def sauvegarde():
+    to_map()
+    tap(id='menu_button')
+    tap(text='Paramètres')
+    tap(scroll_to(text='Gestion des données'))
+    shot('gestion-des-donnees')
+    tap(scroll_to(part='Sauvegarder les'))
+    scroll_to(text='Exporter dans un fichier')
+    shot('reglages-de-sauvegarde')
+    tap(text='Exporter dans un fichier')
+    time.sleep(3)
+    shot('choix-du-fichier')
+    save = find(text='ENREGISTRER') or find(text='Enregistrer') or find(text='SAVE') or find(text='Save') or find(id='button1')
+    if not save:
+        raise Failed('no button to save the file')
+    tap(save)
+    time.sleep(3)
+    shot('exporte')
+    file = sh('ls /sdcard/Download/ /sdcard/Documents/ | grep comaps').strip()
+    note('file: ' + file)
+    expect('comaps' in file, 'the file exists')
+    content = sh('cat /sdcard/Download/comaps*.txt /sdcard/Documents/comaps*.txt 2> /dev/null')
+    note('content: ' + content.replace('\n', ' ; ')[:900])
+    expect(content.strip().endswith('end'), 'the file is complete')
+    tap(scroll_to(text='Restaurer depuis un fichier'))
+    time.sleep(3)
+    shot('choix-de-la-sauvegarde')
+    chosen = find(part='comaps-')
+    if not chosen:
+        raise Failed('the file is not offered')
+    tap(chosen)
+    time.sleep(3)
+    shot('restaurer')
+    note('question: ' + ' | '.join(n.text for n in screen() if n.text))
+    tap(text='Restaurer')
+    time.sleep(1)
+    shot('restaure')
+    my_trips()
+    expect('Appuyez pour définir' not in ' '.join(row('quick_trips_row_home')), 'Home is still there after the restoration')
+
+
+@step
+def paysage_nuit_et_retour():
+    to_map()
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
+    time.sleep(4)
+    shot('paysage')
+    sh('settings put system user_rotation 0; cmd uimode night yes')
+    time.sleep(4)
+    shot('nuit')
+    my_trips()
+    shot('mes-trajets-nuit')
+    sh('cmd uimode night no')
+    sh('am force-stop ' + PACKAGE)
+    sh('am start -n ' + SPLASH)
+    time.sleep(10)
+    dialogs()
+    shot('apres-un-redemarrage')
+    expect(find(id='quick_trips_chip_home') is not None, 'the Home button is on the map after a restart')
+
+
+def crashes(text):
+    found = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.search(r'FATAL EXCEPTION|Fatal signal|ANR in ' + re.escape(PACKAGE) + r'|CHECK\(|ASSERT', line):
+            found.append('\n'.join(lines[i:i + 45]))
+    return found
+
+
+def own_errors(text):
+    """Errors which the added code has caught: the user sees nothing, but something doesn't work."""
+    tags = 'QuickTrip|TripCost|Route[TA]|RouteTools|RecentPlace|Pinned|Fuel|TripsBackup|TripInfo|VoiceMute|Parking|Contact'
+    return [l for l in text.splitlines() if re.search(r' [EWF] (?:\w*)(?:' + tags + r')\w*\s*:', l)][:60]
+
+
+def main():
+    global SIZE
+    log(adb('install', '-r', '-g', APK, timeout=600))
+    for command in ('settings put global window_animation_scale 0', 'settings put global transition_animation_scale 0',
+                    'settings put global animator_duration_scale 0', 'svc wifi enable',
+                    f'cmd locale set-app-locales {PACKAGE} --locales fr-FR', 'settings put secure location_mode 3',
+                    'settings put secure show_ime_with_hard_keyboard 0'):
+        sh(command)
+    SIZE = tuple(map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]))
+    log(f'screen {SIZE}, Android {sh("getprop ro.build.version.release").strip()}')
+    everything = ''
+    for function in STEPS:
+        name = function.__name__
+        if ONLY and name not in ONLY and name not in ('premier_demarrage', 'carte_de_la_region'):
+            continue
+        log(f'== {name}')
+        REPORT.append({'step': name, 'notes': [], 'problems': 0, 'crashes': [], 'errors': []})
+        try:
+            function()
+        except Failed as e:
+            expect(False, str(e))
+            shot('echec-' + name)
+        except Exception:
+            expect(False, traceback.format_exc()[-900:])
+            shot('echec-' + name)
+        text = adb('logcat', '-d', '-v', 'threadtime', timeout=120)
+        adb('logcat', '-c')
+        everything += f'\n######## {name}\n{text}'
+        REPORT[-1]['crashes'] = crashes(text)
+        REPORT[-1]['errors'] = own_errors(text)
+        for crash in REPORT[-1]['crashes']:
+            log('CRASH\n' + crash)
+        for error in REPORT[-1]['errors']:
+            log('LOGGED ERROR ' + error)
+        if not is_alive():
+            sh('am start -n ' + SPLASH)
+            time.sleep(8)
+    with open(os.path.join(OUT, 'logcat.txt'), 'w') as f:
+        f.write(everything)
+    with open(os.path.join(OUT, 'resultat.json'), 'w') as f:
+        json.dump(REPORT, f, ensure_ascii=False, indent=1)
+    lines = ['| Étape | Problèmes | Plantages | Erreurs notées |', '|---|---|---|---|']
+    for r in REPORT:
+        lines.append(f"| {r['step']} | {r['problems']} | {len(r['crashes'])} | {len(r['errors'])} |")
+    summary = '\n'.join(lines)
+    log(summary)
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+            f.write(summary + '\n')
+    bad = sum(r['problems'] + len(r['crashes']) for r in REPORT)
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()

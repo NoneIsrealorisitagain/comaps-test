@@ -1,0 +1,320 @@
+# Builds one installable APK (arm64 phones): the official CoMaps sources + trip-cost.patch. No secret is needed.
+# This repository only needs two files: trip-cost.patch at its root and this one in .github/workflows/.
+#
+# Mode d'emploi : onglet "Actions" > "Trip cost APK" > "Run workflow". Une fois le job vert, ouvrir son résumé et
+# télécharger l'artefact "trip-cost-apk" (un .zip qui contient l'APK), puis ouvrir l'APK sur le téléphone.
+#
+# Variant: fdroidBeta. The native library is optimised (RelWithDebInfo, -O3), unlike fdroidDebug which is an unoptimised
+# build with HWAddressSanitizer. Without secure.properties.test it is signed with android/app/comaps-debug.keystore,
+# so a later build updates the installed app in place. Application id: app.comaps.fdroid.test, name: "CoMaps Test".
+name: Trip cost APK
+
+on:
+  push: # Both APKs are built again when the patch changes.
+    branches: [main]
+    paths: [trip-cost.patch, .github/workflows/trip-cost-apk.yml]
+  workflow_dispatch: # Manual trigger
+    inputs:
+      comaps_version:
+        description: "Version de CoMaps (laisser tel quel ; 'main' = la plus récente)"
+        required: true
+        default: f426279de252e18c201656dc13a6532f7104c6d1
+      abi:
+        description: "arm64 = téléphone, x86_64 = téléphone virtuel (tests)"
+        type: choice
+        options: [arm64, x86_64]
+        default: arm64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.abi || 'all' }}
+  cancel-in-progress: true
+
+env:
+  SKIP_MAP_DOWNLOAD: 1 # The app downloads the world map on its first start.
+  NDK_VERSION: 28.2.13676358 # Same as ndkVersion in android/{app,sdk}/build.gradle.kts
+  BUILD_TOOLS_VERSION: 36.0.0
+  APPLICATION_ID: app.comaps.fdroid.test
+  CMAKE_POLICY_VERSION_MINIMUM: 3.5 # The Android SDK of the runner also has CMake 4, which refuses older projects.
+  CCACHE_DIR: /home/runner/.cache/trip-cost-ccache
+  CCACHE_MAXSIZE: 3G
+
+jobs:
+  apk:
+    name: Build APK (${{ matrix.abi }})
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: ${{ fromJSON(inputs.abi && format('["{0}"]', inputs.abi) || '["x86_64", "arm64"]') }}
+    env:
+      ABI: ${{ matrix.abi }}
+      APK: dist/comaps-trip-cost-${{ matrix.abi }}.apk
+    # Not ubuntu-latest: the Qt package names and the default compilers change with every Ubuntu release.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Free disk space and add swap
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium || true
+          # Runners of private repositories have only 2 cores and 8 GB of RAM.
+          if sudo fallocate -l 8G /trip-cost.swap && sudo chmod 600 /trip-cost.swap && sudo mkswap /trip-cost.swap; then
+            sudo swapon /trip-cost.swap || echo "No extra swap"
+          fi
+          df -h /
+          free -h
+          nproc
+
+      - name: Install build tools and dependencies
+        shell: bash
+        run: |
+          sudo apt-get update -y
+          # The package was renamed between Ubuntu releases.
+          qt_svg=libqt6svg6-dev
+          if apt-cache show qt6-svg-dev > /dev/null 2>&1; then
+            qt_svg=qt6-svg-dev
+          fi
+          # optipng: generate_symbols.sh silently does nothing without it. icu-devtools: uconv. jq: json strings.
+          sudo apt-get install -y \
+            build-essential \
+            ccache \
+            icu-devtools \
+            jq \
+            libfreetype-dev \
+            libharfbuzz-dev \
+            libicu-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            ninja-build \
+            optipng \
+            python3-pip \
+            python3-venv \
+            qt6-base-dev \
+            qt6-declarative-dev \
+            qt6-positioning-dev \
+            "$qt_svg" \
+            zlib1g-dev
+
+      - name: Checkout CoMaps
+        uses: actions/checkout@v6
+        with:
+          repository: comaps/comaps
+          ref: ${{ inputs.comaps_version || 'f426279de252e18c201656dc13a6532f7104c6d1' }}
+          fetch-depth: 200 # The version code is the date of the last commit plus the number of commits of that day.
+          persist-credentials: false
+
+      - name: Checkout the patch
+        uses: actions/checkout@v6
+        with:
+          path: .trip-cost
+          persist-credentials: false
+
+      - name: Add the trip cost to CoMaps
+        shell: bash
+        run: |
+          if [ ! -s .trip-cost/trip-cost.patch ]; then
+            echo "::error::trip-cost.patch est absent de la racine du dépôt / is missing at the root of the repository"
+            exit 1
+          fi
+          if ! git apply --3way --whitespace=nowarn .trip-cost/trip-cost.patch; then
+            echo "::error::Le patch ne correspond plus à cette version de CoMaps / The patch does not fit this version of CoMaps"
+            exit 1
+          fi
+          git status --short
+
+      - name: Checkout submodules
+        shell: bash
+        run: |
+          # GitHub mirror of freetype: the original server (gitlab.freedesktop.org) is often slow or closed to robots.
+          # A URL that is already in .git/config wins over .gitmodules, so the sources stay unmodified.
+          git config submodule.3party/freetype/freetype.url https://github.com/freetype/freetype.git
+          for attempt in 1 2 3 4; do
+            if git submodule update --init --recursive --depth 1 --jobs 16; then
+              exit 0
+            fi
+            echo "Attempt $attempt failed, retrying"
+            sleep $((attempt * 20))
+          done
+          echo "::error::Could not download the submodules. See which address failed above and run the workflow again later."
+          exit 1
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android NDK
+        shell: bash
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # Accepted licences also let the Android Gradle Plugin install what is still missing.
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;$BUILD_TOOLS_VERSION" > /dev/null
+          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake" "$ANDROID_HOME/build-tools"
+
+      - name: Restore Gradle dependencies
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: trip-cost-gradle-${{ hashFiles('android/gradle/libs.versions.toml', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: trip-cost-gradle-
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: trip-cost-ccache-${{ matrix.abi }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: trip-cost-ccache-${{ matrix.abi }}-
+
+      # Boost headers, Python venv with protobuf, texts, map symbols and map styles. Gradle runs the script again in every
+      # build, but it then finds everything up to date.
+      - name: Configure repository
+        shell: bash
+        run: |
+          ./configure.sh
+          for f in categories.txt classificator.txt types.txt colors.txt patterns.txt drules_proto_default_light.bin \
+            drules_proto_vehicle_dark.bin symbols/xxhdpi/light/symbols.sdf symbols/xxhdpi/dark/symbols.png \
+            countries-strings/en.json/localize.json; do
+            if [ ! -s "data/$f" ]; then
+              echo "::error::configure.sh did not generate data/$f"
+              exit 1
+            fi
+          done
+
+      - name: Download Gradle
+        shell: bash
+        working-directory: android
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --version; then
+              exit 0
+            fi
+            sleep $((attempt * 20))
+          done
+          exit 1
+
+      # Fails fast: these tests are plain Java and do not need the native library.
+      - name: Test the added features
+        shell: bash
+        working-directory: android
+        run: >-
+          ./gradlew --console=plain -P"$ABI" :app:testFdroidBetaUnitTest --tests 'app.organicmaps.tripcost.*'
+          --tests 'app.organicmaps.quicktrips.*' --tests 'app.organicmaps.routetools.*'
+          --tests 'app.organicmaps.tripinfo.*' --tests 'app.organicmaps.fuelprices.*'
+          --tests 'app.organicmaps.tripsbackup.*'
+
+      - name: Show failed tests
+        if: failure()
+        shell: bash
+        run: |
+          find android/app/build/test-results -name '*.xml' -print0 2> /dev/null \
+            | xargs -0 -r grep -h -B1 -A12 '<failure' || echo "No test result"
+
+      - name: Build the APK
+        timeout-minutes: 240 # Less than the job, to leave time for saving the compiler cache.
+        shell: bash
+        working-directory: android
+        run: |
+          ccache --zero-stats
+          ./gradlew --console=plain -P"$ABI" :app:assembleFdroidBeta
+          ccache --show-stats
+
+      # Also after a failure or a timeout: the next run then continues where this one stopped.
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: trip-cost-ccache-${{ matrix.abi }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Collect the APK
+        shell: bash
+        run: |
+          mkdir -p dist
+          mapfile -t apks < <(find android/app/build/outputs/apk/fdroid/beta -name '*.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "::error::Expected one APK, found ${#apks[@]}: ${apks[*]}"
+            exit 1
+          fi
+          cp "${apks[0]}" "$APK"
+          ls -lh dist
+
+      # The beta build type keeps the debug symbols of the native library, several times the size of the app. Remove them and
+      # sign again with the same key. If anything goes wrong the APK made by Gradle stays in dist/.
+      - name: Remove native debug symbols
+        continue-on-error: true
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/shrink"
+          mkdir -p "$work"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          strip="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          apk="$APK"
+          python3 - "$apk" "$work/stripped.apk" "$strip" "$work" <<'PY'
+          import os, re, subprocess, sys, zipfile
+          source, target, strip, work = sys.argv[1:]
+          with zipfile.ZipFile(source) as zin, zipfile.ZipFile(target, 'w') as zout:
+            for info in zin.infolist():
+              if re.fullmatch(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))', info.filename):
+                continue  # Old signature
+              data = zin.read(info)
+              if info.filename.startswith('lib/') and info.filename.endswith('.so'):
+                lib = os.path.join(work, 'lib.so')
+                with open(lib, 'wb') as f:
+                  f.write(data)
+                subprocess.run([strip, '--strip-unneeded', lib], check=True)
+                with open(lib, 'rb') as f:
+                  data = f.read()
+              entry = zipfile.ZipInfo(info.filename, (1981, 1, 1, 1, 1, 2))
+              entry.compress_type = info.compress_type
+              entry.external_attr = info.external_attr
+              zout.writestr(entry, data)
+          PY
+          "$tools/zipalign" -P 16 -f 4 "$work/stripped.apk" "$work/aligned.apk"
+          # Public debug key of the project: file, alias and password are in android/app/build.gradle.kts.
+          password=$(sed -n '/getByName("debug")/,/}/s/.*storePassword = "\(.*\)"/\1/p' android/app/build.gradle.kts)
+          "$tools/apksigner" sign --ks android/app/comaps-debug.keystore --ks-key-alias "CoMaps Debug" \
+            --ks-pass "pass:$password" --key-pass "pass:$password" --out "$work/signed.apk" "$work/aligned.apk"
+          "$tools/apksigner" verify --print-certs "$apk" | grep 'SHA-256' > "$work/before.txt"
+          "$tools/apksigner" verify --print-certs "$work/signed.apk" | grep 'SHA-256' > "$work/after.txt"
+          diff "$work/before.txt" "$work/after.txt"
+          mv "$work/signed.apk" "$apk"
+          ls -lh dist
+
+      - name: Verify the APK
+        shell: bash
+        run: |
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          apk="$APK"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          grep -E "^(package|application-label:|native-code|minSdkVersion|sdkVersion|targetSdkVersion)" badging.txt
+          grep -q "package: name='$APPLICATION_ID'" badging.txt
+          unzip -l "$apk" > content.txt
+          grep -q "lib/${ABI/#arm64/arm64-v8a}/liborganicmaps.so" content.txt
+          {
+            echo "### APK"
+            echo
+            echo "- Taille / size: $(du -h "$apk" | cut -f1)"
+            echo "- Application: \`$APPLICATION_ID\` (« CoMaps Test »), s'installe à côté de CoMaps / installs next to CoMaps"
+            echo "- Télécharger l'artefact \`trip-cost-apk\` ci-dessous, le décompresser, ouvrir l'APK sur un téléphone arm64"
+            echo "- Download the \`trip-cost-apk\` artifact below, unzip it, open the APK on an arm64 phone"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: trip-cost-apk${{ matrix.abi == 'x86_64' && '-x86_64' || '' }}
+          path: ${{ env.APK }}
+          compression-level: 0 # An APK is already compressed.
+          retention-days: 30
+          if-no-files-found: error

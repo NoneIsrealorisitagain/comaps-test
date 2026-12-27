@@ -1,0 +1,103 @@
+# Installs the APK in an Android emulator, uses it with test/ecran.py and keeps the screenshots.
+# Needs the artifact "trip-cost-apk-x86_64" of the workflow "Trip cost APK" (run with abi = x86_64).
+name: Test sur téléphone virtuel
+
+on:
+  push:
+    branches: [main]
+    paths: [test/**, .github/workflows/trip-cost-test.yml]
+  workflow_run: # After each new APK
+    workflows: [Trip cost APK]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      steps:
+        description: "Étapes à lancer, séparées par des espaces (vide = toutes)"
+        required: false
+        default: ""
+      api_level:
+        description: "Version de l'API Android"
+        required: true
+        default: "34"
+
+permissions:
+  contents: write # Only to publish the screenshots
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Android emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download the last APK for the emulator
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=trip-cost-apk-x86_64&per_page=20" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .id // empty')
+          if [ -z "$id" ]; then
+            echo "::error::Aucun APK x86_64 : lancer d'abord « Trip cost APK » avec abi = x86_64"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > apk.zip
+          mkdir -p apk captures
+          unzip -o apk.zip -d apk
+          ls -lh apk
+
+      - name: Allow hardware acceleration
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Use the app
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          STEPS: ${{ inputs.steps }}
+        with:
+          api-level: ${{ inputs.api_level || '34' }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 8G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: python3 test/ecran.py "$(ls apk/*.apk)" captures $STEPS
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: captures
+          path: captures
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The branch "captures" only has the last result, without any history.
+      - name: Publish the screenshots in a branch
+        if: always() && hashFiles('captures/*') != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd captures
+          git init -q -b captures
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A
+          git commit -q -m "Captures $GITHUB_RUN_ID"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" captures
