@@ -467,6 +467,24 @@ def markers():
     return pixels(lambda r, g, b: 20 <= r <= 45 and 138 <= g <= 162 and 228 <= b <= 250)
 
 
+def wait_markers(without, seconds=90):
+    """How long it takes, or None."""
+    start = time.time()
+    while time.time() - start < seconds:
+        if markers() > without + .0005:
+            return round(time.time() - start)
+        time.sleep(1)
+    return None
+
+
+def compass(on):
+    """
+    The map handles one message per image when its images are slow. Without a graphics card there are about 7 per second,
+    and the compass sends more messages: marks and rotations would be displayed later and later.
+    """
+    log('   compass: ' + sh('dumpsys sensorservice ' + ('enable' if on else 'restrict nobody')).strip()[:200])
+
+
 def black():
     return pixels(lambda r, g, b: r == g == b == 0)
 
@@ -499,6 +517,35 @@ def rotation_seule():
             shot(f'rotation-{name}-{i + 1}')
             note(f'{name} {i + 1}: black part of the screen after 6, 16 and 30 s: ' + ', '.join(shares))
     check_map('after the rotations')
+
+
+@step
+def retard_de_la_boussole():
+    """Works with the original CoMaps too: how long do results stay on the map after the end of the search?"""
+    for on in (True, False):
+        compass(on)
+        to_map()
+        locate(*HOME)
+        link('geo:43.6045,1.4440?z=16')
+        to_map()
+        time.sleep(20)
+        without = markers()
+        tap(id='btn_search')
+        time.sleep(1)
+        field = next((n for n in screen() if n.cls in ('EditText', 'AutoCompleteTextView')), None)
+        if field:
+            tap(field)
+        write('Toilettes ')
+        time.sleep(5)
+        sh('input keyevent KEYCODE_ESCAPE')
+        tap(part='sur la carte')
+        shown = wait_markers(without)
+        time.sleep(10)
+        tap_if(id='clear') or back()
+        start = time.time()
+        while markers() > without + .0005 and time.time() - start < 90:
+            time.sleep(1)
+        note(f'compass {"on" if on else "off"}: results displayed after {shown} s, erased after {time.time() - start:.0f} s')
 
 
 @step
@@ -658,21 +705,33 @@ def categorie_epinglee():
     tap(text='Toilettes')
     time.sleep(1)
     to_map()
-    time.sleep(15)
+    seconds = [wait_markers(without)]
     shot('toilettes-epinglees')
-    shares = [markers()]
     drag(SIZE[1] // 5)
-    time.sleep(12)
+    time.sleep(15)
     shot('toilettes-epinglees-plus-loin')
-    shares.append(markers())
+    moved = markers()
     sh('input keyevent KEYCODE_HOME')
     time.sleep(4)
     sh('am start -n ' + SPLASH)
-    time.sleep(15)
+    seconds.append(wait_markers(without))
     shot('toilettes-epinglees-au-retour')
-    shares.append(markers())
-    expect(min(shares) > max(.0002, without * 1.5), f'the pinned places are marked on the map (before {without:.3%}, then, '
-           'after a move and after a while in the background: ' + ', '.join(f'{share:.3%}' for share in shares) + ')')
+    expect(None not in seconds and moved > without + .0005, f'the pinned places are marked on the map after {seconds[0]} s,'
+           f' after a move and {seconds[1]} s after a while in the background')
+    my_trips()
+    scroll_to(id='quick_trips_row_pinned')
+    tap(id='quick_trips_row_pinned')
+    tap(text='Aucune')
+    time.sleep(1)
+    to_map()
+    time.sleep(15)
+    expect(markers() < without + .0005, 'they disappear when nothing is pinned')
+    my_trips()
+    scroll_to(id='quick_trips_row_pinned')
+    tap(id='quick_trips_row_pinned')
+    tap(text='Toilettes')
+    time.sleep(1)
+    to_map()
     expect(find(id='quick_trips_chip_pinned') is not None, 'the pinned category has its button on the map')
     try:
         open_place('Pharmacie ')
@@ -950,6 +1009,7 @@ def main():
     global SIZE
     speak_french()
     log(adb('install', '-r', '-g', APK, timeout=600))
+    compass(False)
     for command in ('settings put global window_animation_scale 0', 'settings put global transition_animation_scale 0',
                     'settings put global animator_duration_scale 0', 'svc wifi enable',
                     'settings put secure location_mode 3', 'cmd location set-location-enabled true',
