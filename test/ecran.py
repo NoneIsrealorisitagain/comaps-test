@@ -916,6 +916,14 @@ def restauration_d_un_autre_telephone():
         note('question: ' + ' | '.join(n.text for n in screen() if n.text))
         tap(id='button1')
         time.sleep(1)
+    screen_size(True)
+    try:
+        favourite_trips()
+    finally:
+        screen_size(False)
+
+
+def favourite_trips():
     my_trips()
     shot('mes-trajets-restaures')
     note('panel: ' + ' | '.join(n.text for n in screen() if n.text))
@@ -923,7 +931,7 @@ def restauration_d_un_autre_telephone():
     dialogs()
     wait(150, id='trip_cost_line')
     dialogs()
-    time.sleep(4)
+    time.sleep(8)
     shot('trajet-avec-etapes')
     note('before: ' + ' | '.join(n.text for n in screen() if n.text)[:400])
     optimize = find(id='route_tools_optimize')
