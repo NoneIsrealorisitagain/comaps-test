@@ -448,6 +448,49 @@ def navigation_seule():
 
 
 @step
+def rotation_seule():
+    """Works with the original CoMaps too: is the whole screen drawn after a rotation?"""
+    to_map()
+    link('geo:43.6045,1.4440?z=16')
+    to_map()
+    sh('settings put system accelerometer_rotation 0')
+    for name, rotation in (('paysage', 1), ('portrait', 0)):
+        sh(f'settings put system user_rotation {rotation}')
+        time.sleep(8)
+        shot(f'rotation-{name}-8s')
+        time.sleep(25)
+        shot(f'rotation-{name}-33s')
+    check_map('after two rotations')
+
+
+@step
+def recherche_sur_la_carte():
+    """Works with the original CoMaps too: are the results of a search marked on the map?"""
+    for query in ('Pharmacie', 'Toilettes'):
+        to_map()
+        link('geo:43.6045,1.4440?z=16')
+        to_map()
+        tap(id='btn_search')
+        time.sleep(1)
+        field = next((n for n in screen() if n.cls in ('EditText', 'AutoCompleteTextView')), None)
+        if field:
+            tap(field)
+        write(query + ' ')
+        time.sleep(5)
+        sh('input keyevent KEYCODE_ESCAPE')
+        button = find(part='sur la carte')
+        if not button:
+            shot('recherche-sans-bouton')
+            raise Failed('no button to display the results on the map')
+        tap(button)
+        time.sleep(20)
+        shot('sur-la-carte-' + query)
+        # The results are erased.
+        tap_if(id='clear') or back()
+        to_map()
+
+
+@step
 def navigation():
     to_map()
     locate(*HOME)
@@ -668,16 +711,19 @@ def backup_of_another_phone():
 
     # The order of the stops is deliberately bad.
     points = [place('Toulouse', 43.6045, 1.4440), place('Muret', 43.4610, 1.3260), place('Blagnac', 43.6360, 1.3900),
-              place('Portet-sur-Garonne', 43.5230, 1.4060), place('Auterive', 43.3510, 1.4750)]
-    trip = urlencode([('v', 1), ('id', str(uuid.uuid4())), ('name', 'Tournée'), ('router', 'Vehicle'), ('time', now)]
-                     + [('p', p) for p in points])
+              place('Villefranche-de-Lauragais', 43.3990, 1.7190), place('Portet-sur-Garonne', 43.5230, 1.4060)]
+    # No road leaves the second point of this one.
+    dead_end = [place('Toulouse', 43.6045, 1.4440), place('Impasse', 43.5230, 1.4060), place('Muret', 43.4610, 1.3260)]
+    trips = '\n'.join(urlencode([('v', 1), ('id', str(uuid.uuid4())), ('name', name), ('router', 'Vehicle'),
+                                 ('time', now)] + [('p', p) for p in points])
+                      for name, points in (('Tournée', points), ('Sans issue', dead_end)))
     vehicles = '\n'.join(urlencode({'v': 1, 'id': id, 'name': name, 'fuel': fuel, 'urban': u, 'road': r, 'motorway': m,
                                     'tank': 45, 'toll': 'CAR', 'wear': 0.0})
                          for id, name, fuel, u, r, m in (('a', 'Clio', 'SP98', 6.5, 5.0, 6.0),
                                                          ('b', 'Zoé', 'ELECTRIC', 13.0, 15.0, 22.0)))
     values = {'quick_trips/home': ('s', place('Rue de Metz, Toulouse', 43.6000, 1.4470)),
               'quick_trips/work': ('s', place('Université Capitole', 43.6060, 1.4370)),
-              'quick_trips/trips': ('s', trip), 'trip_cost/vehicles': ('s', vehicles),
+              'quick_trips/trips': ('s', trips), 'trip_cost/vehicles': ('s', vehicles),
               'trip_cost/selected_vehicle': ('s', 'a'), 'trip_cost/fuel_price_SP98': ('s', '1.999'),
               'trip_cost/fuel_price_time_SP98': ('l', now), 'trip_cost/passengers': ('i', 2)}
     lines = [f'{key}={kind}:{quote_plus(value if isinstance(value, str) else str(value))}'
@@ -735,6 +781,14 @@ def restauration_d_un_autre_telephone():
         time.sleep(15)
         shot('etapes-optimisees')
         note('after: ' + ' | '.join(n.text for n in screen() if n.text)[:400])
+    to_map()
+    my_trips()
+    tap(scroll_to(text='Sans issue'))
+    wait(60, part='Impossible de créer')
+    tap(text='Annuler')
+    time.sleep(3)
+    shot('trajet-sans-issue')
+    expect(find(part='Utilisez la recherche ou tapez') is None, 'the destination, which is known, is not asked again')
     to_map()
 
 

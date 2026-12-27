@@ -9814,6 +9814,20 @@ index 5a20094321461448ae5b12f20b251754f4362eb9..ddb5bd589eda845be95a9135dba7280e
    void onDirectionsPreviewOpen();
 +  void onTripCostOpen();
  }
+diff --git a/android/app/src/main/java/app/organicmaps/routing/RoutingPlanController.java b/android/app/src/main/java/app/organicmaps/routing/RoutingPlanController.java
+index a652ba968c62109980313eafda44796181a45f26..a37ee59b57c842f604edd5bc06da079fe3b2c984 100644
+--- a/android/app/src/main/java/app/organicmaps/routing/RoutingPlanController.java
++++ b/android/app/src/main/java/app/organicmaps/routing/RoutingPlanController.java
+@@ -206,6 +206,9 @@ public class RoutingPlanController extends ToolbarController
+     if (!ready)
+     {
+       mRoutingBottomMenuController.hideAltitudeChartAndRoutingDetails();
++      // All the points are known: don't ask for them while the route is being built or if it can't be built.
++      if (buildState == RoutingController.BuildState.BUILDING)
++        mRoutingBottomMenuController.hideActionFrame();
+       return;
+     }
+ 
 diff --git a/android/app/src/main/java/app/organicmaps/settings/BackupSettingsFragment.java b/android/app/src/main/java/app/organicmaps/settings/BackupSettingsFragment.java
 index b6b50363ba8c6aaa0797e140969721a02fc08fd6..b39324f62cc8e98af9cee064725454f77977282f 100644
 --- a/android/app/src/main/java/app/organicmaps/settings/BackupSettingsFragment.java
