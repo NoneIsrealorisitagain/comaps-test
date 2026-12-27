@@ -15,6 +15,16 @@ on:
         description: "Étapes à lancer, séparées par des espaces (vide = toutes)"
         required: false
         default: ""
+      renderer:
+        description: "Moteur d'affichage de la carte"
+        type: choice
+        options: [opengl, vulkan]
+        default: opengl
+      apk:
+        description: "APK à tester (reference = CoMaps sans le patch)"
+        type: choice
+        options: [trip-cost, reference]
+        default: trip-cost
       api_level:
         description: "Version de l'API Android"
         required: true
@@ -25,7 +35,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ inputs.renderer || 'opengl' }}-${{ inputs.apk || 'trip-cost' }}
   cancel-in-progress: true
 
 jobs:
@@ -43,8 +53,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.apk || 'trip-cost' }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=trip-cost-apk-x86_64&per_page=20" \
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME-apk-x86_64&per_page=20" \
             --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .id // empty')
           if [ -z "$id" ]; then
             echo "::error::Aucun APK x86_64 : lancer d'abord « Trip cost APK » avec abi = x86_64"
@@ -67,6 +78,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           STEPS: ${{ inputs.steps }}
+          RENDERER: ${{ inputs.renderer || 'opengl' }}
         with:
           api-level: ${{ inputs.api_level || '34' }}
           target: google_apis
@@ -82,22 +94,24 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: captures
+          name: captures-${{ inputs.renderer || 'opengl' }}-${{ inputs.apk || 'trip-cost' }}
           path: captures
           retention-days: 14
           if-no-files-found: warn
 
-      # The branch "captures" only has the last result, without any history.
+      # The branches "captures-..." only have the last result, without any history.
       - name: Publish the screenshots in a branch
         if: always() && hashFiles('captures/*') != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          KIND: ${{ inputs.renderer || 'opengl' }}-${{ inputs.apk || 'trip-cost' }}
         run: |
           cd captures
-          git init -q -b captures
+          branch="captures-$KIND"
+          git init -q -b "$branch"
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
           git add -A
           git commit -q -m "Captures $GITHUB_RUN_ID"
-          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" captures
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$branch"

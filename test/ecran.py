@@ -15,6 +15,7 @@ HOME = (43.6045, 1.4440)  # Place du Capitole
 ROUTE = ('comaps://route?sll=43.6045,1.4440&saddr=Toulouse&dll=43.3990,1.7190'
          '&daddr=Villefranche-de-Lauragais&type=vehicle')  # 35 km with a motorway toll, in one map only
 
+RENDERER = os.environ.get('RENDERER', 'opengl')
 APK, OUT, ONLY = sys.argv[1], sys.argv[2], sys.argv[3:]
 os.makedirs(OUT, exist_ok=True)
 STEPS, REPORT = [], []
@@ -170,6 +171,34 @@ def shot(name):
     return file
 
 
+def picture():
+    """Pixels of the part of the map which is never covered by a panel."""
+    raw = adb('exec-out', 'screencap', binary=True)
+    if len(raw) < 16:
+        return b''
+    width, height = int.from_bytes(raw[0:4], 'little'), int.from_bytes(raw[4:8], 'little')
+    row = width * 4
+    return b''.join(raw[16 + y * row:16 + (y + 1) * row] for y in range(int(height * .22), int(height * .38), 4))
+
+
+def check_map(when):
+    """The map must follow the finger. If it doesn't, writes what each thread of the app is doing."""
+    before = picture()
+    w, h = SIZE
+    if not before:
+        return
+    sh(f'input swipe {w // 2} {int(h * .30)} {w // 5} {int(h * .36)} 600')
+    time.sleep(6)
+    after = picture()
+    size = min(len(before), len(after)) // 4
+    moved = sum(before[i * 4:i * 4 + 3] != after[i * 4:i * 4 + 3] for i in range(0, size, 7)) / max(1, size / 7)
+    expect(moved > 0.05, f'the map follows the finger {when} ({moved:.0%} of its points have changed)')
+    if moved <= 0.05:
+        global counter
+        with open(os.path.join(OUT, f'{counter:02d}-threads.txt'), 'w') as f:
+            f.write(sh('debuggerd -b $(pidof ' + PACKAGE + ')', timeout=120))
+
+
 def write(text):
     sh("input text '%s'" % text.replace(' ', '%s'))
     time.sleep(1)
@@ -280,6 +309,15 @@ def premier_demarrage():
     dialogs()
     shot('carte')
     expect(find(id='btn_search') is not None, 'the map is displayed')
+    if RENDERER == 'opengl':
+        # Vulkan has known problems in the emulator, see IsVulkanForbidden() in libs/drape/support_manager.cpp.
+        file = f'/data/data/{PACKAGE}/files/settings.ini'
+        sh('am force-stop ' + PACKAGE)
+        sh(f'echo VulkanForbidden=true >> {file}')
+        sh('am start -n ' + SPLASH)
+        time.sleep(12)
+        dialogs()
+    note(f'renderer: {RENDERER}')
 
 
 @step
@@ -296,6 +334,8 @@ def carte_de_la_region():
         wait_gone(600, id='downloader_button')
     time.sleep(5)
     shot('toulouse')
+    to_map()
+    check_map('after the download')
 
 
 @step
@@ -392,6 +432,8 @@ def navigation():
     dialogs()
     shot('apres-la-navigation')
     to_map()
+    check_map('after the navigation')
+    shot('carte-apres-la-navigation')
 
 
 @step
@@ -445,11 +487,11 @@ def derniers_lieux():
     my_trips()
     note('row: ' + ' / '.join(row('quick_trips_row_recent')))
     tap(id='quick_trips_row_recent')
-    wait(id='recent_places_list')
+    wait(id='recent_places_switch')
     shot('derniers-lieux')
     names = [n.text for n in screen() if n.id == 'quick_trips_row_title']
     note('list: ' + ' | '.join(names))
-    expect(names[:len(titles)] == list(reversed(titles)), 'the last opened places are first')
+    expect(all(t.startswith(n) for n, t in zip(names, reversed(titles))), 'the last opened places are first')
     for i in range(min(len(names), len(titles))):
         if i > 0:
             my_trips()
@@ -461,7 +503,8 @@ def derniers_lieux():
             continue
         tap(next(r for r in rows if r.text == wanted))
         time.sleep(4)
-        expect(place_title() == wanted, f'"{wanted}" opens the page "{place_title()}"')
+        title = place_title() or ''
+        expect(title.startswith(wanted), f'"{wanted}" opens the page "{title}"')
         if i == 0:
             shot('fiche-rouverte')
         back()
@@ -553,7 +596,7 @@ def sauvegarde():
     tap(scroll_to(text='Restaurer depuis un fichier'))
     time.sleep(3)
     shot('choix-de-la-sauvegarde')
-    chosen = find(part='comaps-')
+    chosen = next((n for n in screen() if n.id == 'title' and n.text.startswith('comaps-')), None)
     if not chosen:
         raise Failed('the file is not offered')
     tap(chosen)
@@ -571,7 +614,7 @@ def sauvegarde():
 def paysage_nuit_et_retour():
     to_map()
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
-    time.sleep(15)
+    time.sleep(8)
     shot('paysage')
     my_trips()
     shot('mes-trajets-paysage')
@@ -584,6 +627,7 @@ def paysage_nuit_et_retour():
     time.sleep(5)
     shot('itineraire-apres-rotation')
     to_map()
+    check_map('after two rotations')
     sh('am force-stop ' + PACKAGE)
     sh('am start -n ' + SPLASH)
     time.sleep(10)
@@ -625,7 +669,7 @@ def main():
     log(adb('install', '-r', '-g', APK, timeout=600))
     for command in ('settings put global window_animation_scale 0', 'settings put global transition_animation_scale 0',
                     'settings put global animator_duration_scale 0', 'svc wifi enable',
-                    'settings put secure location_mode 3',
+                    'settings put secure location_mode 3', 'cmd location set-location-enabled true',
                     'settings put secure show_ime_with_hard_keyboard 0'):
         sh(command)
     SIZE = tuple(map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]))

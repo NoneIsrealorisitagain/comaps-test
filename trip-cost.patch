@@ -6205,10 +6205,10 @@ index 0000000000000000000000000000000000000000..c420c0c916eee1754c5fea8d3293c6a8
 +}
 diff --git a/android/app/src/main/java/app/organicmaps/quicktrips/RecentPlaces.java b/android/app/src/main/java/app/organicmaps/quicktrips/RecentPlaces.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..11b4035bea2e4ceb75c796283f0cc54123fbd440
+index 0000000000000000000000000000000000000000..7d041dda3612d7043d5a022ae77a7fb4fecb102d
 --- /dev/null
 +++ b/android/app/src/main/java/app/organicmaps/quicktrips/RecentPlaces.java
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,83 @@
 +package app.organicmaps.quicktrips;
 +
 +import android.content.Context;
@@ -6273,15 +6273,18 @@ index 0000000000000000000000000000000000000000..11b4035bea2e4ceb75c796283f0cc541
 +    return place.isBookmark() || place.getFeatureId().isRealId();
 +  }
 +
-+  /** "Restaurant • 5 Rue de Metz" */
++  /** "Boulbonne • Restaurant • 5 Rue de Metz": the first part tells a shop from the others of the same chain. */
 +  @NonNull
 +  private static String getDetails(@NonNull MapObject place)
 +  {
-+    final String kind = QuickPlace.cleanName(place.getSubtitle());
-+    final String address = QuickPlace.cleanName(place.getAddress());
-+    if (kind.isEmpty() || address.isEmpty())
-+      return kind + address;
-+    return kind + QuickTripsLabels.SEPARATOR + address;
++    final StringBuilder details = new StringBuilder();
++    for (String text : new String[] {place.getBranch(), place.getSubtitle(), place.getAddress()})
++    {
++      final String part = QuickPlace.cleanName(text);
++      if (!part.isEmpty())
++        details.append(details.length() == 0 ? "" : QuickTripsLabels.SEPARATOR).append(part);
++    }
++    return details.toString();
 +  }
 +
 +  static void open(@NonNull FragmentActivity activity, @NonNull RecentPlace place)
@@ -19286,7 +19289,7 @@ index 0000000000000000000000000000000000000000..536e2f5b6acb0ec747373937593b8bbc
 +</resources>
 diff --git a/android/app/src/main/res/values-fr/route_tools_strings.xml b/android/app/src/main/res/values-fr/route_tools_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c105cb7a4617c0377a4b350c5c9c65c1cf61a16
+index 0000000000000000000000000000000000000000..25a3f128e096b02fa328b82d404ced4f3e8935fe
 --- /dev/null
 +++ b/android/app/src/main/res/values-fr/route_tools_strings.xml
 @@ -0,0 +1,46 @@
@@ -19302,7 +19305,7 @@ index 0000000000000000000000000000000000000000..4c105cb7a4617c0377a4b350c5c9c65c
 +  <string name="route_tools_optimize">Optimiser les étapes</string>
 +  <string name="route_tools_save">Enregistrer</string>
 +  <string name="route_tools_saved">Enregistré</string>
-+  <string name="route_tools_arrive_title">À quelle heure voulez-vous arriver\u00A0?</string>
++  <string name="route_tools_arrive_title">Heure d\'arrivée voulue</string>
 +  <string name="route_tools_at">à %1$s</string>
 +  <string name="route_tools_at_tomorrow">demain à %1$s</string>
 +  <string name="route_tools_at_day">%1$s à %2$s</string>
