@@ -6,7 +6,8 @@ python3 test/ecran.py <apk> <output directory> [only these steps...]
 Each step is independent as far as possible: a failure is written down and the next step starts from the map again.
 Only invented data is used: a virtual phone in the center of Toulouse.
 """
-import json, os, re, subprocess, sys, time, traceback
+import json, os, re, subprocess, sys, time, traceback, uuid
+from urllib.parse import quote_plus, urlencode
 import xml.etree.ElementTree as ET
 
 PACKAGE = 'app.comaps.fdroid.test'
@@ -215,6 +216,20 @@ def fix(lat, lon, times=2):
         time.sleep(1)
 
 
+def locate(lat, lon):
+    """The app must know the position, as after a while outside."""
+    for _ in range(3):
+        fix(lat, lon, times=3)
+        button = find(id='my_position') or find(part='Ma position')
+        if not button:
+            return
+        tap(button)
+        fix(lat, lon, times=2)
+        dialogs()
+        if not find(part='services de localisation'):
+            return
+
+
 def is_alive():
     return bool(sh('pidof ' + PACKAGE).strip())
 
@@ -401,9 +416,41 @@ def outils_d_itineraire():
 
 
 @step
+def navigation_seule():
+    """Works with the original CoMaps too: does the map still move after a navigation?"""
+    for i in range(3):
+        to_map()
+        locate(*HOME)
+        link(ROUTE)
+        dialogs()
+        for _ in range(3):
+            start = find(id='start')
+            if not start:
+                break
+            tap(start)
+            dialogs()
+            time.sleep(8)
+        for k in range(45):
+            fix(HOME[0] - k * 0.00025, HOME[1] + k * 0.0003, times=1)
+        shot(f'navigation-seule-{i + 1}')
+        note('started: ' + str(find(id='start') is None))
+        to_map()
+        time.sleep(3)
+        check_map(f'after navigation {i + 1}')
+        shot(f'apres-navigation-seule-{i + 1}')
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
+    time.sleep(8)
+    shot('rotation-seule')
+    sh('settings put system user_rotation 0')
+    time.sleep(5)
+    to_map()
+    check_map('after two rotations')
+
+
+@step
 def navigation():
     to_map()
-    fix(*HOME)
+    locate(*HOME)
     link(ROUTE)
     dialogs()
     wait(120, id='trip_cost_line')
@@ -420,13 +467,11 @@ def navigation():
     dialogs()
     shot('navigation')
     note('navigation: ' + ' | '.join(n.label() for n in screen() if n.label()))
-    frame = find(id='nav_bottom_frame')
-    if frame:
-        x, y = frame.center
-        sh(f'input swipe {x} {frame.box[1] + 20} {x} {max(100, frame.box[1] - 700)} 300')
-        time.sleep(2)
-        shot('navigation-panneau')
-        note('panel: ' + ' | '.join(n.label() for n in screen() if n.label()))
+    # The screen can't be described while the map moves: the panel is opened without looking.
+    sh(f'input swipe {SIZE[0] // 2} {int(SIZE[1] * .875)} {SIZE[0] // 2} {int(SIZE[1] * .45)} 300')
+    time.sleep(3)
+    shot('navigation-panneau')
+    note('panel: ' + ' | '.join(n.label() for n in screen() if n.label()))
     tap_if(id='stop')
     time.sleep(2)
     dialogs()
@@ -440,6 +485,7 @@ def navigation():
 def mes_trajets():
     my_trips()
     shot('mes-trajets')
+    time.sleep(130)  # The app doesn't use a position which is older than 2 minutes: it must wait for a new one.
     tap(id='quick_trips_row_home')
     shot('definir-maison')
     tap(text='Ma position actuelle')
@@ -492,7 +538,7 @@ def derniers_lieux():
     shot('derniers-lieux')
     names = [n.text for n in screen() if n.id == 'quick_trips_row_title']
     note('list: ' + ' | '.join(names))
-    expect(all(t.startswith(n) for n, t in zip(names, reversed(titles))), 'the last opened places are first')
+    expect(all((t or '').startswith(n) for n, t in zip(names, reversed(titles))), 'the last opened places are first')
     for i in range(min(len(names), len(titles))):
         if i > 0:
             my_trips()
@@ -524,8 +570,11 @@ def categorie_epinglee():
     tap(text='Toilettes')
     time.sleep(1)
     to_map()
-    time.sleep(4)
+    time.sleep(20)
     shot('toilettes-epinglees')
+    sh(f'input swipe {SIZE[0] // 2} {SIZE[1] // 3} {SIZE[0] // 2} {SIZE[1] // 2} 400')
+    time.sleep(20)
+    shot('toilettes-epinglees-plus-loin')
     expect(find(id='quick_trips_chip_pinned') is not None, 'the pinned category has its button on the map')
     try:
         open_place('Pharmacie ')
@@ -611,6 +660,127 @@ def sauvegarde():
     expect('Appuyez pour définir' not in ' '.join(row('quick_trips_row_home')), 'Home is still there after the restoration')
 
 
+def backup_of_another_phone():
+    now = str(int(time.time() * 1000))
+
+    def place(name, lat, lon):
+        return urlencode({'v': 1, 'name': name, 'details': '', 'lat': lat, 'lon': lon})
+
+    # The order of the stops is deliberately bad.
+    points = [place('Toulouse', 43.6045, 1.4440), place('Muret', 43.4610, 1.3260), place('Blagnac', 43.6360, 1.3900),
+              place('Portet-sur-Garonne', 43.5230, 1.4060), place('Auterive', 43.3510, 1.4750)]
+    trip = urlencode([('v', 1), ('id', str(uuid.uuid4())), ('name', 'Tournée'), ('router', 'Vehicle'), ('time', now)]
+                     + [('p', p) for p in points])
+    vehicles = '\n'.join(urlencode({'v': 1, 'id': id, 'name': name, 'fuel': fuel, 'urban': u, 'road': r, 'motorway': m,
+                                    'tank': 45, 'toll': 'CAR', 'wear': 0.0})
+                         for id, name, fuel, u, r, m in (('a', 'Clio', 'SP98', 6.5, 5.0, 6.0),
+                                                         ('b', 'Zoé', 'ELECTRIC', 13.0, 15.0, 22.0)))
+    values = {'quick_trips/home': ('s', place('Rue de Metz, Toulouse', 43.6000, 1.4470)),
+              'quick_trips/work': ('s', place('Université Capitole', 43.6060, 1.4370)),
+              'quick_trips/trips': ('s', trip), 'trip_cost/vehicles': ('s', vehicles),
+              'trip_cost/selected_vehicle': ('s', 'a'), 'trip_cost/fuel_price_SP98': ('s', '1.999'),
+              'trip_cost/fuel_price_time_SP98': ('l', now), 'trip_cost/passengers': ('i', 2)}
+    lines = [f'{key}={kind}:{quote_plus(value if isinstance(value, str) else str(value))}'
+             for key, (kind, value) in values.items()]
+    return '\n'.join(['comaps-trips-backup 1', 'time=' + now, *lines, 'end', ''])
+
+
+def open_backup_settings():
+    to_map()
+    tap(id='menu_button')
+    tap(text='Paramètres')
+    tap(scroll_to(text='Gestion des données'))
+    tap(scroll_to(part='Sauvegarder les'))
+
+
+@step
+def restauration_d_un_autre_telephone():
+    file = os.path.join(OUT, 'autre-telephone.txt')
+    with open(file, 'w') as f:
+        f.write(backup_of_another_phone())
+    adb('push', file, '/sdcard/Download/autre-telephone.txt')
+    with open(os.path.join(OUT, 'pas-une-sauvegarde.txt'), 'w') as f:
+        f.write('hello\n')
+    adb('push', os.path.join(OUT, 'pas-une-sauvegarde.txt'), '/sdcard/Download/pas-une-sauvegarde.txt')
+    sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/autre-telephone.txt')
+    for name in ('pas-une-sauvegarde', 'autre-telephone'):
+        open_backup_settings()
+        tap(scroll_to(text='Restaurer depuis un fichier'))
+        time.sleep(3)
+        chosen = next((n for n in screen() if n.id == 'title' and n.text.startswith(name)), None)
+        if not chosen:
+            shot('fichier-absent')
+            raise Failed(name + ' is not offered')
+        tap(chosen)
+        time.sleep(3)
+        shot('restaurer-' + name)
+        note('question: ' + ' | '.join(n.text for n in screen() if n.text))
+        tap(id='button1')
+        time.sleep(1)
+    my_trips()
+    shot('mes-trajets-restaures')
+    note('panel: ' + ' | '.join(n.text for n in screen() if n.text))
+    tap(scroll_to(text='Tournée'))
+    dialogs()
+    wait(150, id='trip_cost_line')
+    dialogs()
+    time.sleep(4)
+    shot('trajet-avec-etapes')
+    note('before: ' + ' | '.join(n.text for n in screen() if n.text)[:400])
+    optimize = find(id='route_tools_optimize')
+    expect(optimize is not None, 'the order of the stops can be optimized')
+    if optimize:
+        x, y = optimize.center
+        sh('input tap %d %d' % (min(x, SIZE[0] - 30), y))
+        time.sleep(15)
+        shot('etapes-optimisees')
+        note('after: ' + ' | '.join(n.text for n in screen() if n.text)[:400])
+    to_map()
+
+
+@step
+def prix_des_stations():
+    to_map()
+    fix(*HOME)
+    my_trips()
+    tap(scroll_to(id='quick_trips_row_fuel'))
+    time.sleep(2)
+    shot('consentement')
+    note('question: ' + ' | '.join(n.text for n in screen() if n.text)[:600])
+    tap_if(text='Autoriser')
+    fix(*HOME, times=3)
+    time.sleep(12)
+    shot('stations')
+    nodes = screen()
+    note('stations: ' + ' | '.join(n.text for n in nodes if n.text)[:900])
+    expect(any(n.id == 'fuel_prices_station_price' for n in nodes), 'real prices are displayed')
+    more = find(nodes, id='fuel_prices_station_more')
+    if more:
+        tap(more)
+        shot('options-d-une-station')
+        tap_if(text='Utiliser ce prix pour le coût du trajet')
+        time.sleep(1)
+        shot('prix-utilise')
+    back()
+
+
+@step
+def voiture_garee():
+    to_map()
+    fix(43.6030, 1.4460, times=3)
+    my_trips()
+    tap(id='quick_trips_row_parked')
+    fix(43.6030, 1.4460, times=4)
+    dialogs()
+    to_map()
+    shot('voiture-garee')
+    expect(find(id='quick_trips_chip_parked') is not None, 'the parked car has its button on the map')
+    my_trips()
+    note('row: ' + ' / '.join(row('quick_trips_row_parked')))
+    back()
+    note('shortcuts: ' + ' | '.join(re.findall(r'shortLabel=([^,]+)', sh('dumpsys shortcut ' + PACKAGE))))
+
+
 @step
 def paysage_nuit_et_retour():
     to_map()
@@ -661,6 +831,9 @@ def speak_french():
         time.sleep(3)
     time.sleep(15)
     sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
+    sh('cmd location set-location-enabled false; sleep 2; cmd location set-location-enabled true; sleep 5')
+    fix(*HOME, times=3)
+    log('location: ' + sh('cmd location is-location-enabled').strip())
     log('language: ' + sh('getprop persist.sys.locale').strip() + ', ' + sh("dumpsys activity | grep -m1 -oE 'mGlobalConfig.{0,120}'").strip())
 
 

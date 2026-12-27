@@ -3153,10 +3153,10 @@ index 0000000000000000000000000000000000000000..39a7ed5d2de917540a15a05d13411607
 +}
 diff --git a/android/app/src/main/java/app/organicmaps/quicktrips/ParkingRecorder.java b/android/app/src/main/java/app/organicmaps/quicktrips/ParkingRecorder.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6292b1f5e324abb34c9e8c07db974a6144b23a5d
+index 0000000000000000000000000000000000000000..7965d4e828ecebdee1f9a56b13d671e7335dcb14
 --- /dev/null
 +++ b/android/app/src/main/java/app/organicmaps/quicktrips/ParkingRecorder.java
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,168 @@
 +package app.organicmaps.quicktrips;
 +
 +import android.content.Context;
@@ -3234,16 +3234,11 @@ index 0000000000000000000000000000000000000000..6292b1f5e324abb34c9e8c07db974a61
 +    });
 +  }
 +
-+  /** @return false if the current position is not known. */
-+  static boolean parkHere(@NonNull Context context)
++  static void parkHere(@NonNull Context context, @NonNull Location position)
 +  {
-+    final Location location = getFreshLocation(MwmApplication.from(context).getLocationHelper());
-+    if (location == null)
-+      return false;
 +    stopSearch();
 +    QuickTripsStore.from(context).setParkedCar(
-+        new ParkedCar(location.getLatitude(), location.getLongitude(), System.currentTimeMillis(), false));
-+    return true;
++        new ParkedCar(position.getLatitude(), position.getLongitude(), System.currentTimeMillis(), false));
 +  }
 +
 +  static void forget(@NonNull Context context)
@@ -3559,10 +3554,10 @@ index 0000000000000000000000000000000000000000..820007e098d2ec3894af6dc8ece0cb61
 +}
 diff --git a/android/app/src/main/java/app/organicmaps/quicktrips/PositionWaiter.java b/android/app/src/main/java/app/organicmaps/quicktrips/PositionWaiter.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b97a717b0d7bc0a2bdd8e39280624340ef88322e
+index 0000000000000000000000000000000000000000..96d1946b567593ba791ec541162b08e25fb199c6
 --- /dev/null
 +++ b/android/app/src/main/java/app/organicmaps/quicktrips/PositionWaiter.java
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,127 @@
 +package app.organicmaps.quicktrips;
 +
 +import android.content.Context;
@@ -3584,6 +3579,12 @@ index 0000000000000000000000000000000000000000..b97a717b0d7bc0a2bdd8e39280624340
 +  {
 +    /** @return false if the user is doing something else now. */
 +    boolean isNeeded();
++
++    /** @return false to wait for a better one, e.g. a more recent one. */
++    default boolean isPositionGood()
++    {
++      return true;
++    }
 +
 +    void onPositionFound();
 +
@@ -3663,7 +3664,7 @@ index 0000000000000000000000000000000000000000..b97a717b0d7bc0a2bdd8e39280624340
 +        stop();
 +        return;
 +      }
-+      mIsFound = isKnownByCore() && mLocationHelper.getMyPosition() != null;
++      mIsFound = isKnownByCore() && mLocationHelper.getMyPosition() != null && mTask.isPositionGood();
 +      if (mIsFound)
 +        UiThread.runLater(mOnFound, CORE_DELAY_MS);
 +    });
@@ -3748,10 +3749,10 @@ index 0000000000000000000000000000000000000000..74c6d85f42e855eec86b9c22375b7473
 +}
 diff --git a/android/app/src/main/java/app/organicmaps/quicktrips/QuickPlaces.java b/android/app/src/main/java/app/organicmaps/quicktrips/QuickPlaces.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b4c619b9f6fba8c8be1259d7cbb312bf00a6ebc
+index 0000000000000000000000000000000000000000..3b0226406ba26bc34f559daf0a48b97d2c06b41b
 --- /dev/null
 +++ b/android/app/src/main/java/app/organicmaps/quicktrips/QuickPlaces.java
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,247 @@
 +package app.organicmaps.quicktrips;
 +
 +import android.content.Context;
@@ -3768,6 +3769,7 @@ index 0000000000000000000000000000000000000000..2b4c619b9f6fba8c8be1259d7cbb312b
 +import app.organicmaps.sdk.Framework;
 +import app.organicmaps.sdk.Router;
 +import app.organicmaps.sdk.bookmarks.data.MapObject;
++import app.organicmaps.sdk.location.LocationHelper;
 +import app.organicmaps.sdk.location.LocationState;
 +import app.organicmaps.sdk.util.log.Logger;
 +
@@ -3778,6 +3780,7 @@ index 0000000000000000000000000000000000000000..2b4c619b9f6fba8c8be1259d7cbb312b
 +  private static final String TAG = QuickPlaces.class.getSimpleName();
 +
 +  private static final long MAX_CHOICE_MS = 10 * 60 * 1000;
++  private static final long POSITION_TIMEOUT_MS = 20 * 1000;
 +
 +  /** The place which is being searched on the map. */
 +  @Nullable
@@ -3833,24 +3836,60 @@ index 0000000000000000000000000000000000000000..2b4c619b9f6fba8c8be1259d7cbb312b
 +
 +  private static void useMyPosition(@NonNull FragmentActivity activity, @NonNull PlaceSlot slot)
 +  {
-+    // The last known position can be the one of another place, some hours ago.
-+    final Location position = ParkingRecorder.getFreshLocation(MwmApplication.from(activity).getLocationHelper());
-+    if (position == null)
-+    {
-+      reportUnknownPosition(activity);
-+      return;
-+    }
-+    final double lat = position.getLatitude();
-+    final double lon = position.getLongitude();
-+    save(activity, slot, getAddress(activity, lat, lon), lat, lon);
++    withFreshPosition(activity, position -> {
++      final double lat = position.getLatitude();
++      final double lon = position.getLongitude();
++      save(activity, slot, getAddress(activity, lat, lon), lat, lon);
++    });
 +  }
 +
-+  /** The next try will work: it also turns the location on and asks for the permission. */
-+  private static void reportUnknownPosition(@NonNull FragmentActivity activity)
++  private interface PositionAction
 +  {
-+    QuickTrips.showMessage(activity, activity.getString(R.string.quick_trips_unknown_position));
++    void run(@NonNull Location position);
++  }
++
++  /** The last known position can be the one of another place, some hours ago: waits for a recent one if needed. */
++  private static void withFreshPosition(@NonNull FragmentActivity activity, @NonNull PositionAction action)
++  {
++    final LocationHelper locationHelper = MwmApplication.from(activity).getLocationHelper();
++    final Location position = ParkingRecorder.getFreshLocation(locationHelper);
++    if (position != null)
++    {
++      action.run(position);
++      return;
++    }
++
++    QuickTrips.showMessage(activity, activity.getString(R.string.quick_trips_searching_position));
++    // Also turns the location on and asks for the permission.
 +    if (activity instanceof MwmActivity)
 +      LocationState.nativeStartPendingPositionMode();
++    PositionWaiter.start(activity, POSITION_TIMEOUT_MS, new PositionWaiter.Task() {
++      @Override
++      public boolean isNeeded()
++      {
++        return !activity.isFinishing() && !activity.isDestroyed();
++      }
++
++      @Override
++      public boolean isPositionGood()
++      {
++        return ParkingRecorder.getFreshLocation(locationHelper) != null;
++      }
++
++      @Override
++      public void onPositionFound()
++      {
++        final Location newPosition = ParkingRecorder.getFreshLocation(locationHelper);
++        if (newPosition != null)
++          action.run(newPosition);
++      }
++
++      @Override
++      public void onTimeout()
++      {
++        QuickTrips.showMessage(activity, activity.getString(R.string.quick_trips_position_not_found));
++      }
++    });
 +  }
 +
 +  private static void search(@NonNull FragmentActivity activity, @NonNull PlaceSlot slot)
@@ -3955,12 +3994,10 @@ index 0000000000000000000000000000000000000000..2b4c619b9f6fba8c8be1259d7cbb312b
 +
 +  static void parkHere(@NonNull FragmentActivity activity)
 +  {
-+    QuickTrips.guard(() -> {
-+      if (ParkingRecorder.parkHere(activity))
-+        QuickTrips.showMessage(activity, activity.getString(R.string.quick_trips_parked_saved));
-+      else
-+        reportUnknownPosition(activity);
-+    });
++    QuickTrips.guard(() -> withFreshPosition(activity, position -> {
++      ParkingRecorder.parkHere(activity, position);
++      QuickTrips.showMessage(activity, activity.getString(R.string.quick_trips_parked_saved));
++    }));
 +  }
 +}
 diff --git a/android/app/src/main/java/app/organicmaps/quicktrips/QuickTripShortcuts.java b/android/app/src/main/java/app/organicmaps/quicktrips/QuickTripShortcuts.java
@@ -19191,10 +19228,10 @@ index 0000000000000000000000000000000000000000..7c89529fed7a5f754e55a0264b3c965b
 +</resources>
 diff --git a/android/app/src/main/res/values-fr/quick_trips_strings.xml b/android/app/src/main/res/values-fr/quick_trips_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..536e2f5b6acb0ec747373937593b8bbcf13fa9ea
+index 0000000000000000000000000000000000000000..9d04fb50955b49d1c99af4d51f101c2b5c8559bf
 --- /dev/null
 +++ b/android/app/src/main/res/values-fr/quick_trips_strings.xml
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,91 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<resources>
 +  <!-- Sheet, menu entry and left button of the map -->
@@ -19220,7 +19257,6 @@ index 0000000000000000000000000000000000000000..536e2f5b6acb0ec747373937593b8bbc
 +  <string name="quick_trips_replace">Remplacer</string>
 +  <string name="quick_trips_replace_place">Remplacer «\u00A0%1$s\u00A0»\u00A0?</string>
 +  <!-- My position -->
-+  <string name="quick_trips_unknown_position">Votre position est encore inconnue. Réessayez dans quelques secondes.</string>
 +  <string name="quick_trips_searching_position">Recherche de votre position…</string>
 +  <string name="quick_trips_position_not_found">Position introuvable. Réessayez.</string>
 +  <string name="quick_trips_saved_position">Position enregistrée</string>
@@ -19752,10 +19788,10 @@ index 0000000000000000000000000000000000000000..300a24f2fc3ab610214f0599195552d3
 +</resources>
 diff --git a/android/app/src/main/res/values/quick_trips_strings.xml b/android/app/src/main/res/values/quick_trips_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..12b0298222a19ab49de26d3705fa3c532d3edecb
+index 0000000000000000000000000000000000000000..62f6186cd165fa2908e5d886fa6556ec49dc6926
 --- /dev/null
 +++ b/android/app/src/main/res/values/quick_trips_strings.xml
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,91 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<resources>
 +  <!-- Sheet, menu entry and left button of the map -->
@@ -19781,7 +19817,6 @@ index 0000000000000000000000000000000000000000..12b0298222a19ab49de26d3705fa3c53
 +  <string name="quick_trips_replace">Replace</string>
 +  <string name="quick_trips_replace_place">Replace “%1$s”?</string>
 +  <!-- My position -->
-+  <string name="quick_trips_unknown_position">Your position is not known yet. Try again in a few seconds.</string>
 +  <string name="quick_trips_searching_position">Looking for your position…</string>
 +  <string name="quick_trips_position_not_found">Your position was not found. Please try again.</string>
 +  <string name="quick_trips_saved_position">Saved position</string>
