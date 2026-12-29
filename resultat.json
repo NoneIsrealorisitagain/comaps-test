@@ -1,0 +1,49 @@
+[
+ {
+  "step": "premier_demarrage",
+  "notes": [
+   "download screen: Télécharger",
+   "OK: the map is displayed",
+   "renderer: opengl"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": [
+   "12-29 22:34:51.394  3142  4015 E TipSharedPrefManager: invalid tip 40070019: tip does not need conditions checked only once",
+   "12-29 22:34:51.396  3142  4015 E TipSharedPrefManager: invalid tip 40070055: tip does not need conditions checked only once",
+   "12-29 22:34:51.399  3142  4015 E TipSharedPrefManager: invalid tip 40070197: tip does not need conditions checked only once",
+   "12-29 22:34:51.405  3142  4015 E TipSharedPrefManager: invalid tip 40070251: tip does not need conditions checked only once"
+  ]
+ },
+ {
+  "step": "carte_de_la_region",
+  "notes": [
+   "dialog closed with \"Fermer\"",
+   "OK: the map follows the finger after the download (9% of its points have changed)"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "navigation_seule",
+  "notes": [
+   "dialog closed with \"OK\"",
+   "dialog closed with \"OK\"",
+   "dialog closed with \"Accepter\"",
+   "started: True",
+   "OK: the map follows the finger after navigation 1 (81% of its points have changed)",
+   "dialog closed with \"OK\"",
+   "started: True",
+   "OK: the map follows the finger after navigation 2 (79% of its points have changed)",
+   "dialog closed with \"OK\"",
+   "started: True",
+   "OK: the map follows the finger after navigation 3 (90% of its points have changed)",
+   "the whole screen is drawn 58 s after the first rotation and 11 s after the second one",
+   "OK: the map follows the finger after two rotations (71% of its points have changed)"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ }
+]
