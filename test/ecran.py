@@ -212,9 +212,10 @@ def link(uri):
     time.sleep(3)
 
 
-def fix(lat, lon, times=2):
+def fix(lat, lon, times=2, speed=0):
+    """The speed is in meters per second. The trip meter believes it more than the positions, as on a real device."""
     for _ in range(times):
-        adb('emu', 'geo', 'fix', f'{lon:.6f}', f'{lat:.6f}', '150', '8')
+        adb('emu', 'geo', 'fix', f'{lon:.6f}', f'{lat:.6f}', '150', '8', f'{speed * 1.94384:.1f}')
         time.sleep(1)
 
 
@@ -627,7 +628,8 @@ def start_navigation(target=ROUTE):
 
 def drive(first, count, step=0.00025):
     for k in range(first, first + count):
-        fix(HOME[0] - k * step, HOME[1] + k * step * 1.2, times=1)
+        # 37 meters each time.
+        fix(HOME[0] - k * step, HOME[1] + k * step * 1.2, times=1, speed=35 * step / .00025)
 
 
 def whole_screen():
@@ -1658,6 +1660,8 @@ def historique_et_pleins():
     start_route()
     drive(0, 40)
     time.sleep(5)
+    open_navigation_panel()
+    shot('fin-du-trajet', texts=False)
     to_map()
     time.sleep(5)
     my_trips()
@@ -1858,7 +1862,7 @@ def suivre_une_trace():
 
     def walk(first, last, east=0.0):
         for lat, lon, _ in points[first:last]:
-            fix(lat, lon + east, times=1)
+            fix(lat, lon + east, times=1, speed=10)
 
     walk(0, 1)
     open_list('Rando')
