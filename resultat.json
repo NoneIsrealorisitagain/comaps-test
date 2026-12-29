@@ -1,0 +1,87 @@
+[
+ {
+  "step": "premier_demarrage",
+  "notes": [
+   "download screen: Télécharger",
+   "OK: the map is displayed",
+   "renderer: opengl"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": [
+   "12-29 18:15:41.027  4476  5276 E TipSharedPrefManager: invalid tip 40070019: tip does not need conditions checked only once",
+   "12-29 18:15:41.027  4476  5276 E TipSharedPrefManager: invalid tip 40070055: tip does not need conditions checked only once",
+   "12-29 18:15:41.036  4476  5276 E TipSharedPrefManager: invalid tip 40070197: tip does not need conditions checked only once",
+   "12-29 18:15:41.042  4476  5276 E TipSharedPrefManager: invalid tip 40070251: tip does not need conditions checked only once"
+  ]
+ },
+ {
+  "step": "carte_de_la_region",
+  "notes": [
+   "dialog closed with \"Fermer\"",
+   "OK: the map follows the finger after the download (81% of its points have changed)"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "mini_fenetre",
+  "notes": [
+   "dialog closed with \"OK\"",
+   "dialog closed with \"Accepter\"",
+   "OK: the navigation has started",
+   "OK: the small window is displayed when the app is left",
+   "OK: the small window follows the position (4%)",
+   "OK: the app is back in full size",
+   "OK: the navigation goes on",
+   "PROBLEM: the screen is not built again when the user comes back (3 -> 4)",
+   "rotation of the screen: 90",
+   "OK: the small window is displayed from the landscape too",
+   "OK: the navigation goes on after a rotation",
+   "OK: the navigation is stopped",
+   "OK: no small window without a navigation"
+  ],
+  "problems": 1,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "etapes_pendant_la_navigation",
+  "notes": [
+   "dialog closed with \"OK\"",
+   "OK: the navigation has started",
+   "OK: the stop can be skipped",
+   "OK: the arrival can be shared: pResumedActivity=ActivityRecord{6e993f2 u0 com.android.intentresolver/.ChooserActivity t8}",
+   "OK: sharing does not display the small window",
+   "OK: the navigation goes on after a skipped stop",
+   "OK: no other stop can be skipped",
+   "OK: the navigation goes on with the new stop",
+   "OK: the new stop can be skipped"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ },
+ {
+  "step": "historique_et_pleins",
+  "notes": [
+   "dialog closed with \"OK\"",
+   "OK: the navigation has started",
+   "history: Revenir en haut de la page | Historique des trajets | Supprimer tous les trajets | Garder l'historique | Trajets en voiture suivis par l'application. Ils restent uniquement sur cet appareil. | Exporter (Excel) | Partager | Pleins | Décembre 2026 | 3 trajets • 8,6 km\nCarburant 1,20 € | 1,20 € | Cour Henri IV, Toulouse → Rue Abel Autofage, Toulouse | mar. 29 déc., 18:32 • 2,6 km • 2 min | 0,39 € | Cour Henri IV, Toulouse → Place Saint-Étienne, Toulouse | mar. 29 déc., 18:27 • 2,0 km • 1 min | 0,28 € | Cour Henri IV, Toulouse → Rue de Tivoli, Toulouse | mar. 29 déc., 18:20 • 4,0 km • 2 min | 0,52 €",
+   "OK: the trips of the test are in the history",
+   "trip: Cour Henri IV, Toulouse → Rue Abel Autofage, Toulouse | 29 décembre 2026, 18:32 – 18:35 | Destination prévue : Villefranche-de-Lauragais | Distance parcourue | 2,6 km | Temps roulé | 2 min | Véhicule | Ma voiture | Carburant | 0,21 L • ≈ 0,39 € | Total | 0,39 € | Péage réel (facultatif) | Autres frais (facultatif) | Note, par exemple « pro » | Supprimer | Annuler | Enregistrer",
+   "OK: the change is displayed: Revenir en haut de la page | Historique des trajets | Supprimer tous les trajets | Garder l'historique | Trajets en voiture suivis par l'application. Ils restent uniquement sur cet appareil. | Exporter (Excel) | Partager | Pleins | Décembre 2026 | 3 trajets • 8,6 km\nCarburant 1,20 € • Péages 3,50 € | 4,70 € | Cour Henri IV, Toulouse → Rue Abel Autofage, Toulouse | mar. 29 déc., 18:32 • 2,6 km • 2 ",
+   "OK: the Excel file exists: comaps-trajets-2026-12-29.xlsx",
+   "xlsx: [Content_Types].xml, _rels/.rels, docProps/core.xml, docProps/app.xml, xl/workbook.xml, xl/_rels/workbook.xml.rels, xl/worksheets/sheet1.xml, xl/worksheets/sheet2.xml, xl/styles.xml, xl/sharedStrings.xml",
+   "4 rows, second one:    46385.0    0.7722222222222223    0.7743055555555556    19    20    2.593    0.0010648148148148149    6.134259259259259E-4    21    0.2073    22    0.3922    3.5    0.0    0.0    3.8922    23    24   ",
+   "OK: the Excel file contains the trips",
+   "fills: Revenir en haut de la page | Pleins et consommation réelle | Ma voiture | 6,0 L/100 km | Consommation réelle sur 600 km. Les estimations utilisent 6,7 L/100 km en moyenne. | Utiliser 6,0 L/100 km pour cette voiture | Ajouter un plein | 29 déc. 2026 • 36,0 L | 10 600 km\n6,0 L/100 km sur 600 km | 29 déc. 2026 • 40,0 L | 10 000 km",
+   "OK: the real consumption is calculated",
+   "used: Revenir en haut de la page | Pleins et consommation réelle | Ma voiture | 6,0 L/100 km | Consommation réelle sur 600 km, déjà utilisée pour les estimations. | Ajouter un plein | 29 déc. 2026 • 36,0 L | 10 600 km\n6,0 L/100 km sur 600 km | 29 déc. 2026 • 40,0 L | 10 000 km"
+  ],
+  "problems": 0,
+  "crashes": [],
+  "errors": []
+ }
+]
