@@ -8135,10 +8135,10 @@ index cfd741323c277eb19b5773b42ce4635ffec4ab9a..f8ff7b86a2dfd4cc7b7c79dda1014b73
  
 diff --git a/android/app/src/main/java/app/organicmaps/floatingnav/FloatingNavigation.java b/android/app/src/main/java/app/organicmaps/floatingnav/FloatingNavigation.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..0470fea77f7dce4d8a9226de94b3ec5e1f0190de
+index 0000000000000000000000000000000000000000..eb21b84f0a28887605cdcd4941a652258aa1c753
 --- /dev/null
 +++ b/android/app/src/main/java/app/organicmaps/floatingnav/FloatingNavigation.java
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,313 @@
 +package app.organicmaps.floatingnav;
 +
 +import android.app.PictureInPictureParams;
@@ -8327,8 +8327,7 @@ index 0000000000000000000000000000000000000000..0470fea77f7dce4d8a9226de94b3ec5e
 +      {
 +        // Back from the small window. In all other cases something else has changed.
 +        final boolean isBack = isFloating || mWasFloating;
-+        if (!isFloating)
-+          mWasFloating = false;
++        mWasFloating = isFloating;
 +        return isBack;
 +      }
 +      // The map ignores its surface until it's created again with the other theme.
@@ -8389,6 +8388,9 @@ index 0000000000000000000000000000000000000000..0470fea77f7dce4d8a9226de94b3ec5e
 +  private void onModeChanged()
 +  {
 +    final boolean isFloating = isFloating();
++    // The small size isn't always announced.
++    if (isFloating)
++      mWasFloating = true;
 +    if (isFloating == mIsShown)
 +      return;
 +    if (mView == null)
