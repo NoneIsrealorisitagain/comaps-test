@@ -1286,10 +1286,11 @@ def start_route():
 
 
 def open_navigation_panel():
-    if 'trip_info_share_arrival' in views():
-        return
-    sh(f'input swipe {SIZE[0] // 2} {int(SIZE[1] * .875)} {SIZE[0] // 2} {int(SIZE[1] * .45)} 300')
-    time.sleep(3)
+    for _ in range(5):
+        if 'trip_info_share_arrival' in views():
+            return
+        sh(f'input swipe {SIZE[0] // 2} {int(SIZE[1] * .875)} {SIZE[0] // 2} {int(SIZE[1] * .45)} 300')
+        time.sleep(4)
 
 
 @step
@@ -1332,8 +1333,8 @@ def etapes_pendant_la_navigation():
     tap_at(.757, .38)
     time.sleep(15)
     shot('boulangeries-en-navigation', texts=False)
-    # Not the first ones: they are in pedestrian streets.
-    tap_at(.25, .651)
+    # Not the first ones: they are in pedestrian streets, and the simulated car goes through the buildings.
+    tap_at(.25, .861)
     shot('etape-ajoutee-en-navigation', texts=False)
     drive(8, 10)
     time.sleep(10)
