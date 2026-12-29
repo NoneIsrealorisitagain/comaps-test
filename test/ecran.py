@@ -1135,7 +1135,8 @@ def views():
         left, top, right, bottom = (int(match.group(i)) for i in range(3, 7))
         shown = shown and match.group(2) == 'V'
         parents.append((depth, x + left, y + top, shown))
-        if shown and match.group(7) and right > left and bottom > top:
+        # The closed panel is below the screen. A button of a long row can be beside it.
+        if shown and match.group(7) and right > left and bottom > top and 0 <= y + top < SIZE[1] - 40:
             found.setdefault(match.group(7), (x + left, y + top, x + right, y + bottom))
     return found
 
@@ -1147,6 +1148,31 @@ def tap_view(id):
     # The last button of the row is cut by the edge of the screen.
     sh(f'input tap {min((box[0] + box[2]) // 2, SIZE[0] - 40)} {(box[1] + box[3]) // 2}')
     time.sleep(2)
+
+
+def tap_in_row(id):
+    """The button can be outside of the screen: its row is moved by hand, without the last push which makes it fly."""
+    box = views().get(id)
+    if not box:
+        raise Failed(f'{id} is not displayed')
+    x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+    middle = SIZE[0] // 2
+    while x > SIZE[0] - 60:
+        way = min(x - middle, int(SIZE[0] * .7))
+        start = int(SIZE[0] * .9)
+        moves = ' '.join(f'input motionevent MOVE {start - way * k // 6} {y};' for k in range(1, 7))
+        sh(f'input motionevent DOWN {start} {y}; {moves} sleep 0.4; input motionevent MOVE {start - way} {y}; '
+           f'input motionevent UP {start - way} {y}')
+        time.sleep(1)
+        x -= way
+    sh(f'input tap {x} {y}')
+    time.sleep(2)
+
+
+def titles():
+    """Titles of the notifications of the app."""
+    found = re.findall(r'android\.title=\w+ \((.*?)\)\s*$', sh('dumpsys notification --noredact'), re.M)
+    return [t.replace('\u00a0', ' ').replace('\u202f', ' ') for t in found]
 
 
 def tap_at(x, y):
@@ -1209,7 +1235,7 @@ def sur_le_trajet():
     nodes = screen()
     note('stations: ' + texts(nodes)[:1500])
     expect(any(n.id == 'along_route_item_price' for n in nodes), 'the prices of the stations are displayed')
-    expect(find(nodes, part='Le plus avantageux') is not None, 'one station is said to be the best')
+    expect(find(nodes, part='Meilleur compromis') is not None, 'one station is said to be the best')
     if tap_if(id='along_route_sort'):
         time.sleep(3)
         shot('prochaines-stations')
@@ -1306,7 +1332,8 @@ def etapes_pendant_la_navigation():
     tap_at(.757, .38)
     time.sleep(15)
     shot('boulangeries-en-navigation', texts=False)
-    tap_at(.25, .441)
+    # Not the first ones: they are in pedestrian streets.
+    tap_at(.25, .651)
     shot('etape-ajoutee-en-navigation', texts=False)
     drive(8, 10)
     time.sleep(10)
@@ -1509,11 +1536,15 @@ def favourite(name, lat, lon):
 
 def add_favourites():
     track = ''.join(f'{1.4440 + i * .001:.4f},{43.6045 - i * .0007:.4f} ' for i in range(30))
-    lists = {'Vacances': [favourite('Plage', 43.60, 1.45), favourite('Hôtel', 43.61, 1.44), favourite('Musée', 43.62, 1.43),
-                          favourite('Resto', 43.63, 1.42),
-                          '<Placemark><name>Balade</name><Style><LineStyle><color>FF0000E6</color><width>5</width></LineStyle></Style>'
-                          f'<LineString><coordinates>{track}</coordinates></LineString></Placemark>'],
-             'Archives': [favourite('Ancien', 43.59, 1.46)]}
+    write_lists({
+        'Vacances': [favourite('Plage', 43.60, 1.45), favourite('Hôtel', 43.61, 1.44), favourite('Musée', 43.62, 1.43),
+                     favourite('Resto', 43.63, 1.42),
+                     '<Placemark><name>Balade</name><Style><LineStyle><color>FF0000E6</color><width>5</width></LineStyle></Style>'
+                     f'<LineString><coordinates>{track}</coordinates></LineString></Placemark>'],
+        'Archives': [favourite('Ancien', 43.59, 1.46)]})
+
+
+def write_lists(lists):
     sh('am force-stop ' + PACKAGE)
     folder = f'/data/data/{PACKAGE}/files/bookmarks'
     sh('mkdir -p ' + folder)
@@ -1720,6 +1751,175 @@ def peage_retenu():
     to_map()
 
 
+def road_rows():
+    return [n for n in screen() if n.id == 'avoid_roads_item_title']
+
+
+def avoid_a_road(name):
+    """Avoids the longest road of the list, and says what happens."""
+    tap(chip('route_tools_avoid', PLANNING_CHIPS))
+    wait(30, id='avoid_roads_list')
+    time.sleep(2)
+    shot(name + '-choix')
+    nodes = screen()
+    note('roads: ' + texts(nodes)[:700])
+    rows = [n for n in nodes if n.id == 'avoid_roads_item_title']
+    if not rows:
+        raise Failed('no road in the list')
+    row = next((n for n in rows if re.match(r'[AMND] ?\d', n.text)), rows[0])
+    started = time.time()
+    tap(row)
+    for _ in range(40):
+        nodes = screen()
+        status = find(nodes, id='avoid_roads_status')
+        if status and 'Recherche' not in status.text and find(nodes, id='avoid_roads_item_remove'):
+            break
+        time.sleep(1)
+    shot(name + '-resultat')
+    note(f'"{row.text}" avoided after {time.time() - started:.0f} s: ' + texts(nodes)[:600])
+    expect(find(nodes, id='avoid_roads_item_remove') is not None, f'the road "{row.text}" is avoided')
+    return row.text
+
+
+@step
+def eviter_une_route():
+    # The start is not the position of the user.
+    plan('comaps://route?sll=43.5790,1.4830&saddr=Rangueil&dll=43.3990,1.7190&daddr=Villefranche&type=vehicle')
+    avoid_a_road('eviter-depuis-un-autre-depart')
+    to_map()
+    plan()
+    before = texts()
+    road = avoid_a_road('eviter-une-route')
+    tap(id='avoid_roads_item_always')
+    time.sleep(1)
+    back()
+    time.sleep(2)
+    shot('itineraire-sans-la-route')
+    node = chip('route_tools_avoid', PLANNING_CHIPS)
+    note(f'before: {before[-250:]} ; after: {texts()[-250:]}')
+    expect('1' in node.text, 'the planning panel says that a road is avoided: ' + node.text)
+    to_map()
+    sh('am force-stop ' + PACKAGE)
+    sh('am start -n ' + SPLASH)
+    time.sleep(10)
+    plan()
+    node = chip('route_tools_avoid', PLANNING_CHIPS)
+    expect('1' in node.text, 'the road is still avoided after a restart: ' + node.text)
+    tap(node)
+    wait(30, id='avoid_roads_item_remove')
+    tap(id='avoid_roads_item_remove')
+    for _ in range(30):
+        time.sleep(1)
+        if not find(id='avoid_roads_item_remove'):
+            break
+    shot('route-de-nouveau-permise')
+    expect(find(id='avoid_roads_item_remove') is None, f'"{road}" can be used again')
+    back()
+    to_map()
+
+
+@step
+def route_bloquee():
+    plan()
+    start_route()
+    drive(0, 3)
+    open_navigation_panel()
+    tap_in_row('trip_info_road_blocked')
+    time.sleep(3)
+    shot('route-bloquee', texts=False)
+    note('sheet: ' + texts()[:400] + ' ; dump: ' + sh('uiautomator dump /sdcard/x.xml 2>&1').strip()[:200])
+    button = find(id='avoid_roads_ahead_medium')
+    if button:
+        tap(button)
+    else:
+        note('the buttons are not described')
+    time.sleep(4)
+    shot('route-bloquee-recherche', texts=False)
+    drive(3, 4)
+    time.sleep(10)
+    shot('route-bloquee-resultat', texts=False)
+    expect(is_navigating(), 'the navigation goes on without the closed road')
+    to_map()
+
+
+def trace_points():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'boucle.gpx')) as f:
+        return [(float(a), float(b), float(c)) for a, b, c in
+                re.findall(r'<trkpt lat="([-\d.]+)" lon="([-\d.]+)"[^>]*><ele>([-\d.]+)</ele>', f.read())]
+
+
+@step
+def suivre_une_trace():
+    points = trace_points()
+    line = ' '.join(f'{lon},{lat},{height}' for lat, lon, height in points)
+    write_lists({'Rando': ['<Placemark><name>Boucle de test</name><Style><LineStyle><color>FF0000E6</color><width>5</width>'
+                           f'</LineStyle></Style><LineString><coordinates>{line}</coordinates></LineString></Placemark>']})
+
+    def walk(first, last, east=0.0):
+        for lat, lon, _ in points[first:last]:
+            fix(lat, lon + east, times=1)
+
+    walk(0, 1)
+    open_list('Rando')
+    tap(text='Boucle de test')
+    time.sleep(5)
+    shot('page-d-une-trace')
+    note('page: ' + texts()[:500])
+    tap(wait(text='Suivre'))
+    dialogs()
+    time.sleep(3)
+    expect('trace_follow_panel' in views(), 'the panel of the track is displayed')
+    walk(0, 40)
+    shot('trace-suivie', texts=False)
+    note('notifications: ' + ' | '.join(titles()))
+    expect(any(t.startswith('Reste') for t in titles()), 'the notification tells what is left')
+    # 120 m away.
+    walk(40, 62, east=.0015)
+    shot('hors-de-la-trace', texts=False)
+    expect(any(t.startswith('Vous êtes à') for t in titles()), 'the user is told that they have left the track: '
+           + ' | '.join(titles()))
+    walk(62, 72)
+    shot('retour-sur-la-trace', texts=False)
+    expect(not any(t.startswith('Vous êtes à') for t in titles()), 'the user is on the track again: ' + ' | '.join(titles()))
+
+    # In the pocket, then the location is switched off and on.
+    sh('input keyevent 26')
+    expect(not is_floating(), 'a followed track has no small window')
+    before = [t for t in titles() if t.startswith('Reste')]
+    walk(72, 90)
+    after = [t for t in titles() if t.startswith('Reste')]
+    expect(bool(after) and before != after, f'it goes on with the screen off: {before} -> {after}')
+    sh('cmd location set-location-enabled false --user 0')
+    time.sleep(6)
+    expect('Position désactivée' in titles(), 'the user is told that there is no position: ' + ' | '.join(titles()))
+    sh('cmd location set-location-enabled true --user 0')
+    time.sleep(5)
+    walk(90, 105)
+    after = [t for t in titles() if t.startswith('Reste')]
+    expect(bool(after) and 'Position désactivée' not in titles(),
+           'it goes on when the position is switched on again: ' + ' | '.join(titles()))
+    sh('input keyevent 224; wm dismiss-keyguard')
+    time.sleep(3)
+    shot('trace-apres-l-ecran-eteint', texts=False)
+
+    # The app is killed.
+    sh('am force-stop ' + PACKAGE)
+    time.sleep(2)
+    sh('am start -n ' + SPLASH)
+    time.sleep(15)
+    walk(105, 112)
+    shot('trace-apres-un-redemarrage', texts=False)
+    expect('trace_follow_panel' in views(), 'it goes on after a restart of the app')
+    note('after the restart: ' + ' | '.join(titles()))
+    walk(112, len(points))
+    for _ in range(15):
+        fix(*points[-1][:2], times=1)
+    shot('bout-de-la-trace', texts=False)
+    expect('Vous êtes au bout de la trace' in titles(), 'the end of the track is announced: ' + ' | '.join(titles()))
+    expect('trace_follow_panel' not in views(), 'the panel has disappeared')
+    to_map()
+
+
 @step
 def paysage_nuit_et_retour():
     to_map()
@@ -1763,7 +1963,7 @@ def crashes(text):
 def own_errors(text):
     """Errors which the added code has caught: the user sees nothing, but something doesn't work."""
     tags = 'QuickTrip|TripCost|Route[TA]|RouteTools|RecentPlace|Pinned|Fuel|TripsBackup|TripInfo|VoiceMute|Parking|Contact|'\
-           'AlongRoute|ResumeNav|WalkFrom|NationalPrice|Logbook|Fill|TollMemory|Floating|ParkedCar|Shared|Arrival|'\
+           'AlongRoute|ResumeNav|WalkFrom|NationalPrice|Logbook|FillStore|FillsF|FillDialog|TollMemory|Floating|ParkedCar|Shared|Arrival|'\
            'OpenNow|BookmarkSel|AvoidRoads|TraceFollow'
     # The test itself gives a file which is not a backup.
     return [l for l in text.splitlines()
