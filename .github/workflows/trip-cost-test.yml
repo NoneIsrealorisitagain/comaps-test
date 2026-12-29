@@ -43,7 +43,7 @@ jobs:
   emulator:
     name: Android emulator
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v6
@@ -88,7 +88,7 @@ jobs:
           ram-size: 4096M
           disk-size: 8G
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
           script: python3 test/ecran.py "$(ls apk/*.apk)" captures $STEPS
 
       - name: Upload the screenshots

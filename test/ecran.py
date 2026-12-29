@@ -158,7 +158,7 @@ def back(times=1):
         time.sleep(1)
 
 
-def shot(name):
+def shot(name, texts=True):
     global counter
     counter += 1
     file = f'{counter:02d}-{name}.png'
@@ -166,6 +166,8 @@ def shot(name):
     if data:
         with open(os.path.join(OUT, file), 'wb') as f:
             f.write(data)
+    if not texts:  # Two minutes are lost otherwise while the map moves.
+        return file
     labels = [repr(n) for n in screen() if n.label() or n.id]
     with open(os.path.join(OUT, f'{counter:02d}-{name}.txt'), 'w') as f:
         f.write('\n'.join(labels))
@@ -408,16 +410,13 @@ def outils_d_itineraire():
     shot('choix-de-l-itineraire')
     note('variants: ' + ' | '.join(n.text for n in screen() if n.text))
     back()
-    tap(id='route_tools_arrive')
+    tap(chip('route_tools_arrive', PLANNING_CHIPS))
     shot('arriver-a')
     back()
-    save = find(id='route_tools_save')
-    if save:
-        tap(save)
-        shot('enregistrer-le-trajet')
-        tap(id='button1')
-        note('saved: ' + str(find(id='route_tools_save')))
-    tap(id='route_tools_reverse')
+    tap(chip('route_tools_save', PLANNING_CHIPS))
+    shot('enregistrer-le-trajet')
+    tap(id='button1')
+    tap(chip('route_tools_reverse', PLANNING_CHIPS))
     time.sleep(12)
     shot('trajet-inverse')
 
@@ -609,6 +608,108 @@ def recherche_sur_la_carte():
         # The results are erased.
         tap_if(id='clear') or back()
         to_map()
+
+
+def start_navigation(target=ROUTE):
+    to_map()
+    locate(*HOME)
+    link(target)
+    dialogs()
+    for _ in range(3):
+        start = find(id='start')
+        if not start:
+            break
+        tap(start)
+        dialogs()
+        time.sleep(6)
+    expect(find(id='start') is None, 'the navigation has started')
+
+
+def drive(first, count, step=0.00025):
+    for k in range(first, first + count):
+        fix(HOME[0] - k * step, HOME[1] + k * step * 1.2, times=1)
+
+
+def whole_screen():
+    raw = adb('exec-out', 'screencap', binary=True)
+    return raw[16::16 * 7]
+
+
+def is_floating():
+    return 'mode=pinned' in sh('dumpsys activity activities | grep -i pinned')
+
+
+@step
+def mini_fenetre():
+    screen_size(True)
+    try:
+        floating_window()
+    finally:
+        sh('settings put system user_rotation 0')
+        to_map()
+        screen_size(False)
+
+
+def is_navigating():
+    """The screen can't be described while the map moves, so that the service is what tells it."""
+    return 'NavigationService' in sh('dumpsys activity services ' + PACKAGE)
+
+
+def rotation():
+    found = re.search(r'mCurrentRotation=(?:ROTATION_)?(\d+)', sh('dumpsys window displays'))
+    return int(found.group(1)) if found else -1
+
+
+def floating_window():
+    start_navigation()
+    drive(0, 8)
+    shot('avant-la-mini-fenetre', texts=False)
+    sh('input keyevent KEYCODE_HOME')
+    time.sleep(6)
+    expect(is_floating(), 'the small window is displayed when the app is left')
+    drive(8, 4)
+    shot('mini-fenetre', texts=False)
+    before = whole_screen()
+    drive(12, 21)
+    time.sleep(3)
+    shot('mini-fenetre-plus-loin', texts=False)
+    created = sh('logcat -b events -d | grep wm_on_create_called | grep -c MwmActivity').strip()
+    changed = sum(a != b for a, b in zip(before, whole_screen()))
+    expect(changed > len(before) * .005, f'the small window follows the position ({changed / max(1, len(before)):.0%})')
+    sh('am start -n ' + SPLASH)
+    time.sleep(8)
+    expect(not is_floating(), 'the app is back in full size')
+    expect(is_navigating(), 'the navigation goes on')
+    shot('retour-de-la-mini-fenetre', texts=False)
+    again = sh('logcat -b events -d | grep wm_on_create_called | grep -c MwmActivity').strip()
+    expect(again == created, f'the screen is not built again when the user comes back ({created} -> {again})')
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
+    time.sleep(12)
+    note(f'rotation of the screen: {rotation()}')
+    shot('navigation-en-paysage', texts=False)
+    sh('input keyevent KEYCODE_HOME')
+    time.sleep(6)
+    expect(is_floating(), 'the small window is displayed from the landscape too')
+    shot('mini-fenetre-depuis-le-paysage', texts=False)
+    sh('cmd uimode night yes')
+    time.sleep(10)
+    drive(33, 3)
+    shot('mini-fenetre-la-nuit', texts=False)
+    sh('cmd uimode night no')
+    time.sleep(5)
+    sh('settings put system user_rotation 0')
+    time.sleep(4)
+    sh('am start -n ' + SPLASH)
+    time.sleep(12)
+    shot('retour-en-portrait', texts=False)
+    expect(is_navigating(), 'the navigation goes on after a rotation')
+    to_map()
+    expect(not is_navigating(), 'the navigation is stopped')
+    sh('input keyevent KEYCODE_HOME')
+    time.sleep(5)
+    expect(not is_floating(), 'no small window without a navigation')
+    sh('am start -n ' + SPLASH)
+    time.sleep(6)
 
 
 @step
@@ -934,7 +1035,10 @@ def favourite_trips():
     time.sleep(8)
     shot('trajet-avec-etapes')
     note('before: ' + ' | '.join(n.text for n in screen() if n.text)[:400])
-    optimize = find(id='route_tools_optimize')
+    try:
+        optimize = chip('route_tools_optimize', PLANNING_CHIPS)
+    except Failed:
+        optimize = None
     expect(optimize is not None, 'the order of the stops can be optimized')
     if optimize:
         x, y = optimize.center
@@ -996,6 +1100,626 @@ def voiture_garee():
     note('shortcuts: ' + ' | '.join(re.findall(r'shortLabel=([^,]+)', sh('dumpsys shortcut ' + PACKAGE))))
 
 
+def chip(id, near):
+    """A button of a row which is wider than the screen."""
+    for i in range(10):
+        nodes = screen()
+        node = find(nodes, id=id)
+        if node and node.box[2] < SIZE[0] - 5:
+            return node
+        line = node or next((n for i in near for n in nodes if n.id == i), None)
+        if not line:
+            raise Failed(f'neither {id} nor its row is on the screen: ' + ' | '.join(n.label() for n in nodes if n.label())[:500])
+        y = line.center[1]
+        # To the end of the row, then back to its beginning.
+        start, end = (.8, .3) if i < 5 else (.3, .8)
+        sh(f'input swipe {int(SIZE[0] * start)} {y} {int(SIZE[0] * end)} {y} 500')
+        time.sleep(1)
+    raise Failed('not found in its row: ' + id)
+
+
+def views():
+    """Visible views of the map screen by id: works while the screen changes all the time, as during a navigation."""
+    text = sh('dumpsys activity ' + PACKAGE + '/app.organicmaps.MwmActivity')
+    found, parents = {}, []
+    for line in text[text.find('View Hierarchy'):].splitlines()[1:]:
+        match = re.match(r'( +)[\w.$]+\{\w+ ([VGI])\S* \S+ (-?\d+),(-?\d+)-(-?\d+),(-?\d+)(?: #\w+ [\w.]*:id/(\w+))?', line)
+        if not match:
+            if parents:
+                break
+            continue
+        depth = len(match.group(1))
+        while parents and parents[-1][0] >= depth:
+            parents.pop()
+        _, x, y, shown = parents[-1] if parents else (0, 0, 0, True)
+        left, top, right, bottom = (int(match.group(i)) for i in range(3, 7))
+        shown = shown and match.group(2) == 'V'
+        parents.append((depth, x + left, y + top, shown))
+        if shown and match.group(7) and right > left and bottom > top:
+            found.setdefault(match.group(7), (x + left, y + top, x + right, y + bottom))
+    return found
+
+
+def tap_view(id):
+    box = views().get(id)
+    if not box:
+        raise Failed(f'{id} is not displayed: ' + ' '.join(k for k in views() if k.startswith('trip_info')))
+    # The last button of the row is cut by the edge of the screen.
+    sh(f'input tap {min((box[0] + box[2]) // 2, SIZE[0] - 40)} {(box[1] + box[3]) // 2}')
+    time.sleep(2)
+
+
+def tap_at(x, y):
+    sh(f'input tap {int(SIZE[0] * x)} {int(SIZE[1] * y)}')
+    time.sleep(2)
+
+
+def resumed():
+    return sh('dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity"').strip()
+
+
+PLANNING_CHIPS = ('route_tools_routes', 'route_tools_avoid', 'route_tools_along', 'route_tools_parking', 'route_tools_arrive',
+                  'route_tools_reverse', 'route_tools_save', 'route_tools_optimize')
+NAVIGATION_CHIPS = ('trip_info_share_arrival', 'trip_info_skip_stop', 'trip_info_along_route', 'trip_info_mute_timed')
+
+
+def texts(nodes=None):
+    return ' | '.join(n.label() for n in (screen() if nodes is None else nodes) if n.label())
+
+
+def category(name):
+    """Chooses a category of "Sur le trajet" and waits for its places."""
+    for _ in range(5):
+        nodes = screen()
+        node = find(nodes, text=name)
+        if node and node.box[2] < SIZE[0] - 5:
+            break
+        line = next((n for n in nodes if n.cls in ('Chip', 'RadioButton', 'CheckBox', 'CompoundButton', 'Button')
+                     and n.id == '' and n.text), None) or find(nodes, id='along_route_chips')
+        if not line:
+            raise Failed('no categories: ' + texts(nodes)[:500])
+        sh(f'input swipe {int(SIZE[0] * .8)} {line.center[1]} {int(SIZE[0] * .25)} {line.center[1]} 500')
+        time.sleep(1)
+    tap(node)
+    time.sleep(12)
+    return [n for n in screen() if n.id == 'along_route_item_title']
+
+
+def plan(target=ROUTE):
+    to_map()
+    fix(*HOME)
+    link(target)
+    dialogs()
+    wait(120, id='trip_cost_line')
+    dialogs()
+
+
+@step
+def sur_le_trajet():
+    plan()
+    tap(chip('route_tools_along', PLANNING_CHIPS))
+    wait(40, id='along_route_list')
+    time.sleep(10)
+    shot('sur-le-trajet')
+    note('first: ' + texts()[:900])
+    if tap_if(id='along_route_action_button'):
+        tap_if(text='Autoriser')
+    time.sleep(45)
+    shot('stations-sur-le-trajet')
+    nodes = screen()
+    note('stations: ' + texts(nodes)[:1500])
+    expect(any(n.id == 'along_route_item_price' for n in nodes), 'the prices of the stations are displayed')
+    expect(find(nodes, part='Le plus avantageux') is not None, 'one station is said to be the best')
+    if tap_if(id='along_route_sort'):
+        time.sleep(3)
+        shot('prochaines-stations')
+        note('next ones first: ' + texts()[:700])
+    places = category('Boulangerie')
+    shot('boulangeries-sur-le-trajet')
+    note('bakeries: ' + texts()[:900])
+    expect(bool(places), 'there are bakeries')
+    if places:
+        name = places[0].text
+        tap(places[0])
+        time.sleep(3)
+        shot('etape-ajoutee')
+        time.sleep(12)
+        if find(id='along_route_list'):
+            back()
+        wait(60, id='trip_cost_line')
+        shot('itineraire-avec-une-etape')
+        note(f'after the stop at "{name}": ' + texts()[:600])
+
+
+@step
+def se_garer():
+    plan('comaps://route?sll=43.5790,1.4830&saddr=Rangueil&dll=43.6045,1.4440&daddr=Capitole&type=vehicle')
+    tap(chip('route_tools_parking', PLANNING_CHIPS))
+    time.sleep(8)
+    shot('se-garer')
+    note('parkings: ' + texts()[:1200])
+    places = [n for n in screen() if n.id == 'along_route_item_title']
+    expect(bool(places), 'there are parkings near the arrival')
+    if places:
+        tap(places[0])
+        time.sleep(12)
+        shot('parking-choisi')
+        note('chosen: ' + texts()[:600])
+    to_map()
+
+
+def start_route():
+    for _ in range(3):
+        start = find(id='start')
+        if not start:
+            break
+        tap(start)
+        dialogs()
+        time.sleep(6)
+    expect(is_navigating(), 'the navigation has started')
+
+
+def open_navigation_panel():
+    if 'trip_info_share_arrival' in views():
+        return
+    sh(f'input swipe {SIZE[0] // 2} {int(SIZE[1] * .875)} {SIZE[0] // 2} {int(SIZE[1] * .45)} 300')
+    time.sleep(3)
+
+
+@step
+def etapes_pendant_la_navigation():
+    plan()
+    tap(chip('route_tools_along', PLANNING_CHIPS))
+    wait(40, id='along_route_list')
+    places = category('Pharmacie')
+    if not places:
+        raise Failed('no pharmacy on the way')
+    tap(places[-1])
+    time.sleep(12)
+    if find(id='along_route_list'):
+        back()
+    wait(60, id='trip_cost_line')
+    start_route()
+    open_navigation_panel()
+    shot('panneau-de-navigation', texts=False)
+    expect('trip_info_skip_stop' in views(), 'the stop can be skipped')
+    tap_view('trip_info_share_arrival')
+    time.sleep(4)
+    shot('partager-l-arrivee', texts=False)
+    top = resumed()
+    expect('MwmActivity' not in top, 'the arrival can be shared: ' + top[-90:])
+    expect(not is_floating(), 'sharing does not display the small window')
+    back()
+    time.sleep(3)
+    open_navigation_panel()
+    tap_view('trip_info_skip_stop')
+    shot('etape-passee', texts=False)
+    drive(0, 8)
+    time.sleep(8)
+    expect(is_navigating(), 'the navigation goes on after a skipped stop')
+    open_navigation_panel()
+    shot('apres-l-etape-passee', texts=False)
+    expect('trip_info_skip_stop' not in views(), 'no other stop can be skipped')
+    tap_view('trip_info_along_route')
+    time.sleep(15)
+    shot('sur-le-trajet-en-navigation', texts=False)
+    tap_at(.757, .38)
+    time.sleep(15)
+    shot('boulangeries-en-navigation', texts=False)
+    tap_at(.25, .441)
+    shot('etape-ajoutee-en-navigation', texts=False)
+    drive(8, 10)
+    time.sleep(10)
+    expect(is_navigating(), 'the navigation goes on with the new stop')
+    open_navigation_panel()
+    shot('navigation-avec-la-nouvelle-etape', texts=False)
+    expect('trip_info_skip_stop' in views(), 'the new stop can be skipped')
+    to_map()
+
+
+def share(text):
+    sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{text}' "
+       f'-n {PACKAGE}/app.organicmaps.arrivalshare.SharedTextActivity')
+    time.sleep(6)
+
+
+@step
+def adresse_partagee():
+    to_map()
+    fix(*HOME, times=3)
+    share('Rendez-vous ici : 43.3990, 1.7190')
+    fix(*HOME, times=3)
+    dialogs()
+    wait(90, id='trip_cost_line')
+    shot('position-partagee')
+    to_map()
+    share('On se retrouve au 12 rue de Metz, 31000 Toulouse')
+    time.sleep(5)
+    shot('adresse-partagee')
+    nodes = screen()
+    field = next((n for n in nodes if n.cls in ('EditText', 'AutoCompleteTextView')), None)
+    note('search: ' + (field.text if field else 'no field'))
+    results = [n for n in nodes if n.id == 'title']
+    note('results: ' + ' | '.join(n.text for n in results[:6]))
+    expect(field is not None and 'rue de Metz' in field.text, 'the address is searched')
+    expect(bool(results), 'the address is found')
+    if results:
+        tap(results[0])
+        fix(*HOME, times=3)
+        dialogs()
+        wait(90, id='trip_cost_line')
+        shot('itineraire-vers-l-adresse')
+    to_map()
+    share('https://maps.app.goo.gl/abc')
+    shot('lien-court')
+    note('short link: ' + texts()[:500])
+    expect(find(part='ne contient pas la position') is not None, 'a link without position is explained')
+    back()
+    to_map()
+    sh('am force-stop ' + PACKAGE)
+    time.sleep(2)
+    share('43.3990, 1.7190')
+    fix(*HOME, times=6)
+    dialogs()
+    wait(120, id='trip_cost_line')
+    shot('position-partagee-a-froid')
+    to_map()
+
+
+def device_time():
+    return int(sh('date +%s').strip() or 0) * 1000
+
+
+def set_time(ms):
+    sh(f'cmd alarm set-time {ms}')
+    time.sleep(8)
+
+
+def parked_sheet():
+    my_trips()
+    nodes = screen()
+    outer = find(nodes, id='quick_trips_row_parked')
+    more = next((n for n in nodes if n.id == 'quick_trips_row_more' and outer.box[1] <= n.center[1] <= outer.box[3]), None)
+    tap(more or outer)
+    return wait(id='parking_row_note')
+
+
+@step
+def parking_payant():
+    to_map()
+    fix(43.6030, 1.4460, times=4)
+    parked_sheet()
+    shot('voiture-garee-details')
+    note('sheet: ' + texts()[:600])
+    tap(id='parking_timer_30')
+    dialogs()
+    time.sleep(2)
+    shot('parking-30-minutes')
+    note('timer: ' + texts()[:600])
+    note('alarms: ' + sh("dumpsys alarm | grep -iE 'app.comaps.*(parking|alarm)' | head -3").strip()[:300])
+    tap(id='parking_row_note')
+    field = next((n for n in screen() if n.cls == 'EditText'), None)
+    if field:
+        tap(field)
+        write('Niveau -2 place 145')
+        shot('note-de-la-voiture')
+        tap(id='button1')
+    expect(find(part='place 145') is not None, 'the note is displayed')
+    tap(scroll_to(id='parking_row_photo'))
+    time.sleep(8)
+    dialogs()
+    shot('appareil-photo')
+    top = resumed()
+    note('camera: ' + top[-120:] + ' ' + texts()[:300])
+    shutter = find(id='shutter_button') or find(part='obturateur') or find(part='Shutter')
+    if shutter:
+        tap(shutter)
+        time.sleep(6)
+        shot('photo-prise')
+        done = find(id='done_button') or find(part='OK') or find(part='Terminé') or find(part='Done')
+        if done:
+            tap(done)
+            time.sleep(4)
+    if PACKAGE not in resumed():
+        back(2)
+    if not find(id='parking_row_note'):
+        parked_sheet()
+    shot('photo-de-la-place')
+    note('photo: ' + str(find(id='parking_photo')) + ' ' + texts()[:400])
+    to_map()
+    start, begin = device_time(), time.time()
+    sh('settings put global auto_time 0')
+    try:
+        set_time(start + 21 * 60000)
+        found = sh('dumpsys notification --noredact | grep -E "android.(title|text)=.*Parking|il reste"').strip()
+        note('notification: ' + found.replace('\n', ' ')[:400])
+        expect('il reste' in found, 'the end of the paid time is announced')
+        sh('cmd statusbar expand-notifications')
+        time.sleep(3)
+        shot('alerte-du-parking')
+        sh('cmd statusbar collapse')
+        set_time(start + 31 * 60000)
+        found = sh('dumpsys notification --noredact | grep -E "android.title="').strip()
+        expect('le temps payé est écoulé' in found.replace('\u00a0', ' '), 'the end is announced')
+        parked_sheet()
+        shot('temps-ecoule')
+    finally:
+        set_time(start + int((time.time() - begin) * 1000))
+        sh('settings put global auto_time 1')
+    tap(scroll_to(id='parking_row_forget'))
+    to_map()
+    time.sleep(2)
+    expect(find(id='quick_trips_chip_parked') is None, 'the car is forgotten')
+    photos = sh(f'find /data/data/{PACKAGE}/ -ipath "*parking*" -name "*.jpg"').strip()
+    expect(not photos, 'no photo is left ' + photos)
+
+
+@step
+def ouvert_maintenant():
+    to_map()
+    tap(id='btn_search')
+    time.sleep(1)
+    field = next((n for n in screen() if n.cls in ('EditText', 'AutoCompleteTextView')), None)
+    if field:
+        tap(field)
+    write('Pharmacie ')
+    time.sleep(8)
+    sh('input keyevent KEYCODE_ESCAPE')
+    shot('recherche-avec-le-filtre')
+    before = [n.text for n in screen() if n.id == 'title']
+    note('time: ' + sh('date').strip() + '; results: ' + ' | '.join(before))
+    tap(id='list_tools_open_now')
+    time.sleep(2)
+    shot('ouvert-maintenant')
+    nodes = screen()
+    results = [n for n in nodes if n.id == 'title']
+    note('open: ' + texts(nodes)[:900])
+    expect(find(nodes, part='Fermé') is None and find(nodes, part='Ouvre ') is None, 'no closed place is displayed')
+    unknown = find(nodes, id='list_tools_unknown_hours')
+    if unknown:
+        tap(unknown)
+        time.sleep(1)
+        shot('horaires-inconnus')
+        tap_if(id='list_tools_unknown_hours')
+    results = [n for n in screen() if n.id == 'title']
+    if results:
+        # Not the last ones, they are below the button "Voir sur la carte".
+        chosen = results[min(2, len(results) - 1)]
+        wanted = chosen.text
+        tap(chosen)
+        time.sleep(4)
+        title = place_title() or ''
+        shot('resultat-filtre')
+        expect(title.startswith(wanted) or wanted.startswith(title or '?'), f'"{wanted}" opens the page "{title}"')
+    to_map()
+
+
+FAVOURITES = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+<name>%s</name>
+%s
+</Document></kml>
+"""
+
+
+def favourite(name, lat, lon):
+    return (f'<Placemark><name>{name}</name><styleUrl>#placemark-red</styleUrl>'
+            f'<Point><coordinates>{lon},{lat}</coordinates></Point></Placemark>')
+
+
+def add_favourites():
+    track = ''.join(f'{1.4440 + i * .001:.4f},{43.6045 - i * .0007:.4f} ' for i in range(30))
+    lists = {'Vacances': [favourite('Plage', 43.60, 1.45), favourite('Hôtel', 43.61, 1.44), favourite('Musée', 43.62, 1.43),
+                          favourite('Resto', 43.63, 1.42),
+                          '<Placemark><name>Balade</name><Style><LineStyle><color>FF0000E6</color><width>5</width></LineStyle></Style>'
+                          f'<LineString><coordinates>{track}</coordinates></LineString></Placemark>'],
+             'Archives': [favourite('Ancien', 43.59, 1.46)]}
+    sh('am force-stop ' + PACKAGE)
+    folder = f'/data/data/{PACKAGE}/files/bookmarks'
+    sh('mkdir -p ' + folder)
+    for name, places in lists.items():
+        file = os.path.join(OUT, name + '.kml')
+        with open(file, 'w') as f:
+            f.write(FAVOURITES % (name, '\n'.join(places)))
+        adb('push', file, f'{folder}/{name}.kml')
+    sh(f'chown -R $(stat -c %u:%g /data/data/{PACKAGE}/files) {folder}; restorecon -R {folder}')
+    sh('am start -n ' + SPLASH)
+    time.sleep(12)
+    dialogs()
+
+
+def open_list(name):
+    to_map()
+    tap(id='btn_bookmarks')
+    time.sleep(3)
+    tap(scroll_to(text=name))
+    time.sleep(3)
+
+
+def names_in_list():
+    return [n.text for n in screen() if n.id == 'tv__bookmark_name']
+
+
+def long_press(node):
+    x, y = node.center
+    sh(f'input swipe {x} {y} {x} {y} 900')
+    time.sleep(1.5)
+
+
+@step
+def plusieurs_favoris():
+    add_favourites()
+    open_list('Vacances')
+    shot('liste-de-favoris')
+    names = names_in_list()
+    note('list: ' + ' | '.join(names))
+    expect(set(names) >= {'Plage', 'Hôtel', 'Musée', 'Resto', 'Balade'}, 'the list is displayed')
+    long_press(wait(text='Plage'))
+    expect(find(part='1 sélectionné') is not None, 'a long press selects a row')
+    tap(text='Balade')
+    tap(text='Resto')
+    shot('trois-favoris')
+    expect(find(part='3 sélectionnés') is not None, 'three rows are selected')
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
+    time.sleep(6)
+    shot('selection-en-paysage')
+    expect(find(part='3 sélectionnés') is not None, 'the selection is kept after a rotation')
+    sh('settings put system user_rotation 0')
+    time.sleep(6)
+    tap(id='list_tools_move')
+    time.sleep(2)
+    shot('deplacer-vers')
+    tap(text='Archives')
+    time.sleep(3)
+    names = names_in_list()
+    note('left: ' + ' | '.join(names))
+    expect(set(names) == {'Hôtel', 'Musée'}, 'the three rows have left the list')
+    long_press(wait(text='Musée'))
+    tap(id='list_tools_delete')
+    time.sleep(1)
+    shot('supprimer-la-selection')
+    tap(id='button1')
+    time.sleep(3)
+    names = names_in_list()
+    expect(names == ['Hôtel'], 'one row is deleted: ' + ' | '.join(names))
+    more = find(id='more')
+    if more:
+        tap(more)
+        shot('menu-d-un-favori')
+        note('menu: ' + texts()[:300])
+        back()
+    to_map()
+    sh('am force-stop ' + PACKAGE)
+    sh('am start -n ' + SPLASH)
+    time.sleep(10)
+    dialogs()
+    open_list('Archives')
+    names = names_in_list()
+    note('Archives after a restart: ' + ' | '.join(names))
+    shot('liste-apres-un-redemarrage')
+    expect(set(names) == {'Ancien', 'Plage', 'Resto', 'Balade'}, 'the moved rows are in the other list')
+    to_map()
+
+
+def type_in(id, text):
+    tap(scroll_to(id=id))
+    sh('input keyevent KEYCODE_MOVE_END')
+    sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * 10))
+    write(text)
+
+
+def show_xlsx(file):
+    import zipfile
+    with zipfile.ZipFile(file) as z:
+        names = z.namelist()
+        note('xlsx: ' + ', '.join(names))
+        for name in names:
+            ET.fromstring(z.read(name))
+        rows = re.findall(r'<row .*?</row>', z.read('xl/worksheets/sheet1.xml').decode('utf-8'), re.S)
+        note(f'{len(rows)} rows, second one: ' + re.sub(r'<[^>]+>', ' ', rows[1] if len(rows) > 1 else '')[:400])
+        return len(rows)
+
+
+@step
+def historique_et_pleins():
+    plan()
+    start_route()
+    drive(0, 40)
+    time.sleep(5)
+    to_map()
+    time.sleep(5)
+    my_trips()
+    tap(scroll_to(id='quick_trips_row_logbook'))
+    wait(id='logbook_list')
+    time.sleep(2)
+    shot('historique')
+    nodes = screen()
+    note('history: ' + texts(nodes)[:900])
+    trips = [n for n in nodes if n.id == 'logbook_item_title']
+    expect(bool(trips), 'the trips of the test are in the history')
+    if trips:
+        tap(trips[0])
+        shot('un-trajet')
+        note('trip: ' + texts()[:700])
+        type_in('logbook_trip_toll', '3.50')
+        type_in('logbook_trip_note', 'pro')
+        shot('un-trajet-modifie')
+        tap(id='button1')
+        time.sleep(2)
+        shot('historique-modifie')
+        expect(find(part='pro') is not None or find(part='3,50') is not None, 'the change is displayed: ' + texts()[:400])
+        tap(id='logbook_export')
+        time.sleep(3)
+        save = find(text='ENREGISTRER') or find(text='Enregistrer') or find(text='SAVE') or find(id='button1')
+        if save:
+            tap(save)
+            time.sleep(4)
+        shot('export-excel')
+        name = sh('ls /sdcard/Download/ | grep -m1 xlsx').strip()
+        expect(bool(name), 'the Excel file exists: ' + name)
+        if name:
+            file = os.path.join(OUT, 'export.xlsx')
+            adb('pull', '/sdcard/Download/' + name, file)
+            expect(show_xlsx(file) >= 2, 'the Excel file contains the trips')
+    if not find(id='logbook_open_fills'):
+        to_map()
+        my_trips()
+        tap(scroll_to(id='quick_trips_row_logbook'))
+        time.sleep(2)
+    tap(id='logbook_open_fills')
+    time.sleep(2)
+    for quantity, odometer in (('40', '10000'), ('36', '10600')):
+        tap(id='logbook_fills_add')
+        time.sleep(1)
+        type_in('logbook_fill_quantity', quantity)
+        type_in('logbook_fill_odometer', odometer)
+        shot('un-plein')
+        tap(id='button1')
+        time.sleep(2)
+    shot('pleins')
+    nodes = screen()
+    note('fills: ' + texts(nodes)[:700])
+    expect(find(nodes, part='6,0 L') is not None or find(nodes, part='6 L') is not None, 'the real consumption is calculated')
+    if tap_if(id='logbook_fills_use'):
+        time.sleep(1)
+        shot('consommation-utilisee')
+        note('used: ' + texts()[:500])
+    to_map()
+
+
+@step
+def peage_retenu():
+    plan()
+    tap(id='trip_cost_line')
+    wait(id='trip_cost_total')
+    tap(id='trip_cost_row_tolls')
+    field = next((n for n in screen() if n.cls == 'EditText'), None)
+    if not field:
+        raise Failed('the toll can not be typed')
+    tap(field)
+    sh('input keyevent KEYCODE_MOVE_END')
+    sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * 10))
+    write('4.20')
+    tap(id='button1')
+    time.sleep(1)
+    note('typed: ' + texts()[:500])
+    to_map()
+    sh('am force-stop ' + PACKAGE)
+    sh('am start -n ' + SPLASH)
+    time.sleep(10)
+    plan()
+    tap(id='trip_cost_line')
+    wait(id='trip_cost_total')
+    shot('peage-retenu')
+    nodes = screen()
+    note('later: ' + texts(nodes)[:600])
+    expect(find(nodes, part='4,20') is not None, 'the typed toll is used again')
+    tap(id='trip_cost_row_tolls')
+    shot('peage-automatique')
+    tap_if(text='Automatique')
+    to_map()
+
+
 @step
 def paysage_nuit_et_retour():
     to_map()
@@ -1028,6 +1752,9 @@ def crashes(text):
     found = []
     lines = text.splitlines()
     for i, line in enumerate(lines):
+        # The camera or the launcher of the emulator can crash too.
+        if 'FATAL EXCEPTION' in line and not any('Process: ' + PACKAGE in l for l in lines[i:i + 3]):
+            continue
         if re.search(r'FATAL EXCEPTION|Fatal signal|ANR in ' + re.escape(PACKAGE) + r'|CHECK\(|ASSERT', line):
             found.append('\n'.join(lines[i:i + 45]))
     return found
@@ -1035,7 +1762,9 @@ def crashes(text):
 
 def own_errors(text):
     """Errors which the added code has caught: the user sees nothing, but something doesn't work."""
-    tags = 'QuickTrip|TripCost|Route[TA]|RouteTools|RecentPlace|Pinned|Fuel|TripsBackup|TripInfo|VoiceMute|Parking|Contact'
+    tags = 'QuickTrip|TripCost|Route[TA]|RouteTools|RecentPlace|Pinned|Fuel|TripsBackup|TripInfo|VoiceMute|Parking|Contact|'\
+           'AlongRoute|ResumeNav|WalkFrom|NationalPrice|Logbook|Fill|TollMemory|Floating|ParkedCar|Shared|Arrival|'\
+           'OpenNow|BookmarkSel|AvoidRoads|TraceFollow'
     # The test itself gives a file which is not a backup.
     return [l for l in text.splitlines()
             if re.search(r' [EWF] (?:\w*)(?:' + tags + r')\w*\s*:', l) and 'NOT_A_BACKUP' not in l][:60]
