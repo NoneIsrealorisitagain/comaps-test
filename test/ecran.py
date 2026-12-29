@@ -1293,6 +1293,8 @@ def open_navigation_panel():
             return
         sh(f'input swipe {SIZE[0] // 2} {int(SIZE[1] * .875)} {SIZE[0] // 2} {int(SIZE[1] * .45)} 300')
         time.sleep(4)
+    shown = views()
+    note('the panel is still closed: ' + ' '.join(f'{k}{shown[k]}' for k in shown if shown[k][1] > SIZE[1] // 2)[:900])
 
 
 @step
