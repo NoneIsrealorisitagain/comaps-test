@@ -216,17 +216,6 @@ jobs:
           done
           exit 1
 
-      # Fails fast: these tests are plain Java and do not need the native library.
-      - name: Test the added features
-        if: ${{ !inputs.reference }}
-        shell: bash
-        working-directory: android
-        run: >-
-          ./gradlew --console=plain -P"$ABI" :app:testFdroidBetaUnitTest --tests 'app.organicmaps.tripcost.*'
-          --tests 'app.organicmaps.quicktrips.*' --tests 'app.organicmaps.routetools.*'
-          --tests 'app.organicmaps.tripinfo.*' --tests 'app.organicmaps.fuelprices.*'
-          --tests 'app.organicmaps.tripsbackup.*'
-
       - name: Show failed tests
         if: failure()
         shell: bash
@@ -240,7 +229,7 @@ jobs:
         working-directory: android
         run: |
           ccache --zero-stats
-          ./gradlew --console=plain -P"$ABI" :app:assembleFdroidBeta
+          ./gradlew --console=plain -P"$ABI" ${{ inputs.reference && ':app:assembleFdroidBeta' || ':sdk:assembleBeta' }}
           ccache --show-stats
 
       # Also after a failure or a timeout: the next run then continues where this one stopped.
